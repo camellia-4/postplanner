@@ -11,6 +11,6 @@ services:
       - key: GEMINI_API_KEY
         sync: false        # you paste the key in the Render dashboard; never commit it
       - key: GEMINI_MODEL
-        value: gemini-2.5-flash
+        value: gemini-4-hydrogen
       - key: SECRET_KEY
         generateValue: true
