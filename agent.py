@@ -52,6 +52,12 @@ RULES
             "caption": "...", "hashtags": ["#a", "#b", "#c"], "best_time": "HH:MM", "why": "..."}}]}}"""
 
 
+def _rain_text(d):
+    if d.get("rain_chance_pct") is not None:
+        return f"rain {d['rain_chance_pct']}%"
+    return f"{d.get('rain_mm', 0)} mm rain"
+
+
 # ---------------------------------------------------------------- AI call
 def _gemini(prompt: str, api_key: str, model: str, timeout: float, json_mode=True) -> str:
     global _thinking_supported
@@ -129,7 +135,7 @@ def ai_plan(business, dates, weather, holidays, api_key, model, timeout) -> dict
            f"City: {business['city']}, {business['country_code']}\n"
            f"Menu: {business['menu']}\nOffers: {business['offers'] or 'none'}")
     w = ("unavailable: " + weather["error"]) if "error" in weather else "\n".join(
-        f"{d['date']}: {d['conditions']}, {d['min_c']}-{d['max_c']}°C, rain {d['rain_chance_pct']}%"
+        f"{d['date']}: {d['conditions']}, {d['min_c']}-{d['max_c']}°C, {_rain_text(d)}"
         for d in weather["days"])
     h = ("unavailable: " + holidays["error"]) if "error" in holidays else (
         "\n".join(f"{x['date']}: {x['name']}" for x in holidays["holidays"]) or "none")
@@ -169,7 +175,8 @@ def rule_plan(business, dates, weather, holidays) -> dict:
     for i, ds in enumerate(dates):
         d, weekday = days.get(ds), date.fromisoformat(ds).strftime("%A")
         fmt = formats[i]
-        is_rainy = bool(d) and ((d["rain_chance_pct"] or 0) >= 60 or bool(re.search(
+        is_rainy = bool(d) and ((d.get("rain_chance_pct") or 0) >= 60 or (d.get("rain_mm") or 0) >= 2
+                                or bool(re.search(
             r"rain|drizzle|snow|thunder|shower", d["conditions"])))
         is_hot = bool(d) and d["max_c"] is not None and d["max_c"] >= 25
         is_cold = bool(d) and d["max_c"] is not None and d["max_c"] <= 10
@@ -187,7 +194,7 @@ def rule_plan(business, dates, weather, holidays) -> dict:
             rainy += 1
             idea = f"Cosy close-up of {item} with rain on the window"
             cap = f"{d['conditions'].capitalize()} outside? ☔ Come in and warm up with {item}."
-            why = f"Forecast: {d['conditions']}, {d['rain_chance_pct']}% rain"
+            why = f"Forecast: {d['conditions']}, {_rain_text(d)}"
         elif is_hot:
             hot += 1
             idea = f"Refreshing shot of {item} in the sun"

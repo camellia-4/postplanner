@@ -9,10 +9,16 @@ services:
       - key: PYTHON_VERSION
         value: "3.12.7"
       - key: GEMINI_API_KEY
-        sync: false        # you paste the key in the Render dashboard; never commit it
+        sync: false        # paste in the Render dashboard; never commit secrets
       - key: GEMINI_MODEL
         value: gemini-4-hydrogen
       - key: GEMINI_THINKING
         value: low
       - key: SECRET_KEY
         generateValue: true
+      - key: DATABASE_URL
+        sync: false        # Neon connection link
+      - key: BREVO_API_KEY
+        sync: false        # Brevo API key
+      - key: MAIL_FROM
+        sync: false        # sender email verified in Brevo

@@ -1,4 +1,7 @@
 {% extends "base.html" %}
 {% block content %}
-<section class="card"><h1>{{ title }}</h1><p>{{ text }}</p><p><a href="{{ url_for('index') }}">Go home</a></p></section>
+<section class="card"><h1>{{ title }}</h1><p>{{ text }}</p><p><a href="{{ url_for('home') }}">Go home</a></p></section>
+{% endblock %}
+{% block public %}
+<section class="card auth"><h1>{{ title }}</h1><p>{{ text }}</p><p><a href="{{ url_for('home') }}">Go home</a></p></section>
 {% endblock %}

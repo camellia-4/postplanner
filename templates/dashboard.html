@@ -1,0 +1,42 @@
+{% extends "base.html" %}
+{% block title %}Dashboard · PostPlanner{% endblock %}
+{% block content %}
+<div class="head"><h1>Dashboard</h1><a class="btn" href="{{ url_for('businesses') }}#new">+ New business</a></div>
+<div class="stats">
+  <div class="stat"><span>Businesses</span><b>{{ stats.businesses }}</b></div>
+  <div class="stat"><span>Plans</span><b>{{ stats.plans }}</b></div>
+  <div class="stat"><span>Posts published</span><b class="gold">{{ stats.posted }}<small>/{{ stats.total }}</small></b></div>
+</div>
+
+<div class="grid2">
+  <section class="card">
+    <h2>Recent plans</h2>
+    {% if recent %}
+      <ul class="list">
+      {% for p in recent %}
+        <li><a href="{{ url_for('plan_view', pid=p.id) }}"><strong>{{ p.business_name }}</strong> · {{ p.first }} → {{ p.last }}</a>
+          <span class="muted">{{ p.posted }}/{{ p.total }} posted · {{ 'AI' if p.source != 'rules' else 'built-in planner' }}</span>
+          <div class="progress"><i style="width: {{ (100 * p.posted / p.total)|round|int }}%"></i></div></li>
+      {% endfor %}
+      </ul>
+      <p><a href="{{ url_for('plans') }}">See all plans →</a></p>
+    {% else %}
+      <p class="muted">No plans yet. Open a business and click <em>Generate this week's plan</em>.</p>
+    {% endif %}
+  </section>
+  <section class="card">
+    <h2>Your businesses</h2>
+    {% if businesses %}
+      <ul class="list">
+      {% for b in businesses %}
+        <li><a href="{{ url_for('business', bid=b.id) }}"><strong>{{ b.name }}</strong></a>
+          <span class="muted">{{ b.city }}, {{ b.country_code }} · {{ b.plan_count }} plan{{ '' if b.plan_count == 1 else 's' }}</span></li>
+      {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">Add your first business to start planning.</p>
+      <a class="btn" href="{{ url_for('businesses') }}#new">Add a business</a>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

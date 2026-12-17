@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}{{ b.name }} · PostPlanner{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('index') }}">← All businesses</a></p>
+<p><a href="{{ url_for('businesses') }}">← My businesses</a></p>
 <section class="card">
   <div class="head">
     <div>
@@ -9,14 +9,23 @@
       <p class="muted">{{ b.business_type }} · {{ b.city }}, {{ b.country_code }} · tone: {{ b.tone }} · captions in {{ b.language }}</p>
     </div>
     <form method="post" action="{{ url_for('delete_business', bid=b.id) }}" data-confirm="Delete this business and all its plans?">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <button class="ghost danger" type="submit">Delete</button>
     </form>
   </div>
   <p><strong>Menu:</strong> {{ b.menu }}</p>
   {% if b.offers %}<p><strong>Offers:</strong> {{ b.offers }}</p>{% endif %}
-  <form method="post" action="{{ url_for('create_plan', bid=b.id) }}" data-slow="Agent is checking weather & holidays… (up to about a minute)">
+  <form method="post" action="{{ url_for('create_plan', bid=b.id) }}" data-slow="Checking weather and holidays, writing your plan… (up to about a minute)">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button type="submit" class="big">Generate this week's plan</button>
   </form>
+  <details class="edit" {% if open_edit %}open{% endif %}>
+    <summary>Edit business details</summary>
+    <form method="post" action="{{ url_for('edit_business', bid=b.id) }}" novalidate>
+      {% include "_business_form.html" %}
+      <button type="submit">Save changes</button>
+    </form>
+  </details>
 </section>
 
 <section class="card">
@@ -25,7 +34,7 @@
     <ul class="list">
     {% for p in plans %}
       <li><a href="{{ url_for('plan_view', pid=p.id) }}"><strong>{{ p.first }} → {{ p.last }}</strong></a>
-        <span class="muted">made {{ p.created_at }} · {{ 'AI' if p.source != 'rules' else 'built-in planner' }} · {{ p.posted }}/7 posted</span>
+        <span class="muted">made {{ p.created_at }} · {{ 'AI' if p.source != 'rules' else 'built-in planner' }} · {{ p.posted }}/{{ p.total }} posted</span>
         {% if p.summary %}<div class="small">{{ p.summary }}</div>{% endif %}</li>
     {% endfor %}
     </ul>

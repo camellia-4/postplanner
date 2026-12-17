@@ -5,6 +5,7 @@
 <div class="head">
   <h1>Weekly plan · {{ posts[0].date }} → {{ posts[-1].date }}</h1>
   <form method="post" action="{{ url_for('delete_plan', pid=p.id) }}" data-confirm="Delete this plan?">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <button class="ghost danger" type="submit">Delete plan</button>
   </form>
 </div>
@@ -17,8 +18,8 @@
 {% endif %}
 {% if p.summary %}<p class="summary">{{ p.summary }}</p>{% endif %}
 
-<details class="card agent" open>
-  <summary><strong>Activity</strong> · {{ tool_log|length }} step{{ '' if tool_log|length == 1 else 's' }}</summary>
+<details class="card agent">
+  <summary><strong>How this plan was made</strong> · {{ tool_log|length }} step{{ '' if tool_log|length == 1 else 's' }}</summary>
   {% for t in tool_log %}
     <div class="call {% if t.result.error %}failed{% endif %}">
       <div><code>{{ t.tool }}({% for k, v in t.args.items() %}{{ k }}={{ v|tojson }}{% if not loop.last %}, {% endif %}{% endfor %})</code>
@@ -27,10 +28,11 @@
       {% if t.result.error %}
         <p>Returned error: <strong>{{ t.result.error }}</strong></p>
       {% elif t.tool == 'get_weather_forecast' %}
-        <p class="small">{{ t.result.location }}</p>
+        <p class="small">{{ t.result.location }}{% if t.result.source %} · source: {{ t.result.source }}{% endif %}</p>
         <div class="days">
           {% for d in t.result.days %}
-            <div class="day"><b>{{ d.date[5:] }}</b><br>{{ d.conditions }}<br>{{ d.min_c }}–{{ d.max_c }}°C<br><span class="muted">rain {{ d.rain_chance_pct }}%</span></div>
+            <div class="day"><b>{{ d.date[5:] }}</b><br>{{ d.conditions }}<br>{{ d.min_c }}–{{ d.max_c }}°C<br>
+              <span class="muted">{% if d.rain_chance_pct is not none %}rain {{ d.rain_chance_pct }}%{% else %}{{ d.rain_mm }} mm{% endif %}</span></div>
           {% endfor %}
         </div>
       {% elif t.tool == 'get_public_holidays' %}
@@ -41,8 +43,6 @@
         <p class="small">{{ t.result.note }}</p>
       {% endif %}
     </div>
-  {% else %}
-    <p class="muted">The agent made no tool calls for this plan.</p>
   {% endfor %}
 </details>
 
@@ -56,12 +56,16 @@
     </div>
     <p><strong>Idea:</strong> {{ post.idea }}</p>
     <form method="post" action="{{ url_for('update_post', pid=p.id, idx=i) }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       <textarea name="caption" rows="5" maxlength="2200">{{ post.caption }}</textarea>
       <p class="tags">{{ post.hashtags|join(' ') }}</p>
       <p class="why">Why: {{ post.why }}</p>
       <div class="row end">
         <label class="check"><input type="checkbox" name="posted" {% if post.posted %}checked{% endif %}> Posted</label>
-        <button type="submit" class="small-btn">Save</button>
+        <span>
+          <button type="button" class="ghost small-btn" data-copy>Copy</button>
+          <button type="submit" class="small-btn">Save</button>
+        </span>
       </div>
     </form>
   </article>

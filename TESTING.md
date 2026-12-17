@@ -37,3 +37,20 @@ Take screenshots of the live success run and the live failure run for your slide
   3. If the AI fails, a built-in rule-based planner writes the plan from the same real data, labelled "Built-in planner used".
 - **Diagnostic:** `/health?ai=1` measures how long a tiny AI request takes.
 - New tests: one AI call only; real data reaches the prompt; timeout, bad output and rate limits all fall back to rules; the rules match items to the weather (no iced drinks on rainy days).
+
+## Version 2: accounts, permanent database, client menu, new design (2026-12-18)
+`python -m unittest discover -s tests -v` → **28 tests, all passed.** Gemini, Brevo and the weather and holiday APIs were mocked, and the database was a temporary SQLite file.
+
+The tests cover:
+- **Login:** signup flow, codes stored hashed, bad email, 5-try lockout, expiry, an old code being invalidated, the code-request rate limit, email failure, pages needing login, and CSRF blocking a forged form.
+- **Privacy:** user B gets 404 on user A's business and plan, and can't edit or delete them.
+- **Businesses and plans:** editing a business, the hourly plan limit, and progress counts.
+- **Account:** rename, data export, and delete-account removing every row.
+- **Weather backup:** when Open-Meteo is down, MET Norway is used and rain is shown in mm.
+
+The UI was also clicked through in a headless browser (landing → login code → add business → plan → dashboard → account → phone layout).
+
+**NOT tested here (check these live):**
+- The real Postgres/Neon connection. The SQL is written to be portable and placeholders are converted, but this workspace has no Postgres.
+- Real email delivery through Brevo.
+- Real MET Norway and Nominatim responses. Their formats were coded from the services' documentation.

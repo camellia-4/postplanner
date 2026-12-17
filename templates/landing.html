@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block public %}
+<section class="hero">
+  <div>
+    <p class="eyebrow">For cafés, bakeries and local food spots</p>
+    <h1>A week of Instagram posts that fit <em>this</em> week.</h1>
+    <p class="lead">PostPlanner checks your city's real weather forecast and upcoming public holidays,
+      then writes 7 ready-to-post ideas with captions and hashtags.</p>
+    <a class="btn big" href="{{ url_for('login') }}">Get started free</a>
+    <p class="muted small">No password needed. We email you a login code.</p>
+  </div>
+  <div class="hero-card">
+    <div class="mini-post"><span class="badge fmt">Reel</span><b>Sat · 12:30</b>
+      <p>Rainy weekend? Warm up with a cup of salep ☔</p><p class="tags">#Istanbul #Salep #Cafe</p></div>
+    <div class="mini-post"><span class="badge fmt">Carousel</span><b>Thu · 18:30</b>
+      <p>Happy New Year! Celebrate with our cheesecake 🎉</p><p class="tags">#NewYear #Cheesecake</p></div>
+  </div>
+</section>
+<section class="features">
+  <div class="card"><h3>Real weather</h3><p class="muted">Hot day? Cold drinks. Rain? Cosy comfort food. Posts match the forecast.</p></div>
+  <div class="card"><h3>Holidays included</h3><p class="muted">Public holidays in your country are picked up automatically.</p></div>
+  <div class="card"><h3>Saved to your account</h3><p class="muted">Edit captions, copy them, and tick posts off as you publish.</p></div>
+</section>
+{% endblock %}

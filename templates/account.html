@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Account · PostPlanner{% endblock %}
+{% block content %}
+<h1>Account</h1>
+<div class="grid2">
+  <section class="card">
+    <h2>Your details</h2>
+    <table class="kv">
+      <tr><td>Email</td><td>{{ user.email }}</td></tr>
+      <tr><td>Member since</td><td>{{ user.created_at }}</td></tr>
+      <tr><td>Last login</td><td>{{ user.last_login_at }}</td></tr>
+      <tr><td>Businesses</td><td>{{ counts.businesses }}</td></tr>
+      <tr><td>Plans</td><td>{{ counts.plans }}</td></tr>
+    </table>
+    <form method="post" action="{{ url_for('update_name') }}" class="inline">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Display name<input name="display_name" maxlength="40" value="{{ user.display_name or '' }}"></label>
+      <button type="submit">Save name</button>
+    </form>
+  </section>
+  <section class="card">
+    <h2>Your data</h2>
+    <p class="muted">Download everything saved in your account: businesses, plans and captions.</p>
+    <a class="btn ghostbtn" href="{{ url_for('export_data') }}">Download my data (JSON)</a>
+    <hr>
+    <h2 class="danger-text">Delete account</h2>
+    <p class="muted">This permanently deletes your account, businesses and plans. Type your email to confirm.</p>
+    <form method="post" action="{{ url_for('delete_account') }}" data-confirm="Delete your account and all data? This can't be undone.">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <label>Your email<input name="confirm_email" placeholder="{{ user.email }}" autocomplete="off"></label>
+      <button type="submit" class="danger-btn">Delete my account</button>
+    </form>
+  </section>
+</div>
+{% endblock %}

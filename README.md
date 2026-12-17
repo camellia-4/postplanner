@@ -2,7 +2,16 @@
 
 An AI agent that writes a 7-day Instagram plan for a small local food business. It uses the real weather forecast and upcoming public holidays for the business's city. See `SPEC.md` for the full specification.
 
-**Stack:** Python · Flask · SQLite · Google Gemini (free tier) · Open-Meteo API · Nager.Date API. Everything here is free.
+**Stack:** Python · Flask · Postgres on Neon (SQLite locally) · Google Gemini · Brevo email API · Open-Meteo + MET Norway · Nager.Date. Everything here is free.
+
+**Environment variables on Render:**
+- `GEMINI_API_KEY`, `GEMINI_MODEL`, `GEMINI_THINKING`
+- `SECRET_KEY` (auto-generated)
+- `DATABASE_URL` (Neon link)
+- `BREVO_API_KEY`
+- `MAIL_FROM` (your sender email, verified in Brevo)
+
+To log in locally without email, set `DEV_SHOW_CODES=1`; the code is then shown on screen.
 
 ---
 
