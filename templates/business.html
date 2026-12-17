@@ -14,7 +14,7 @@
   </div>
   <p><strong>Menu:</strong> {{ b.menu }}</p>
   {% if b.offers %}<p><strong>Offers:</strong> {{ b.offers }}</p>{% endif %}
-  <form method="post" action="{{ url_for('create_plan', bid=b.id) }}" data-slow="Agent is checking weather & holidays… (up to a minute)">
+  <form method="post" action="{{ url_for('create_plan', bid=b.id) }}" data-slow="Agent is checking weather & holidays… (this can take 1–3 minutes, please wait)">
     <button type="submit" class="big">Generate this week's plan</button>
   </form>
 </section>
