@@ -1,7 +1,12 @@
-"""Gemini agent: a hand-written function-calling loop over the Gemini REST API.
+"""Plan generation.
 
-Written by hand (not via an SDK) so every tool call can be logged and shown
-in the UI.
+Pipeline (simple and fast):
+  1. The app calls the two data tools directly: weather (Open-Meteo) and holidays (Nager.Date).
+  2. ONE Gemini call writes the 7-day plan from that real data (JSON output).
+  3. If the AI is slow, unavailable or returns bad output, a built-in rule-based
+     planner writes the plan from the same real data, and the plan is labelled as such.
+
+Every step is logged with timing and shown in the UI ("Activity" panel).
 """
 import json
 import os
@@ -11,97 +16,82 @@ from datetime import date, timedelta
 
 import requests
 
-from tools import TOOL_DECLARATIONS, TOOLS
+from tools import get_public_holidays, get_weather_forecast
 
 GEMINI_URL = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
-MAX_ROUNDS = 6
 FORMATS = {"Reel", "Post", "Story", "Carousel"}
 REQUIRED_POST_FIELDS = ("date", "format", "idea", "caption", "hashtags", "best_time", "why")
+_thinking_supported = True  # switched off if the model rejects thinkingConfig
 
 
 class AgentError(Exception):
     """An error with a message that is safe and useful to show to the user."""
 
 
-SYSTEM_PROMPT = """You are a social media planner for a small local food business.
-Your job: write a 7-day Instagram plan that fits THIS week.
+PROMPT = """You are a social media planner for a small local food business.
+Write a 7-day Instagram plan for the dates {dates}.
 
-Rules:
-1. Before writing the plan you MUST call get_weather_forecast (with the business city)
-   and get_public_holidays (with the country code, the start date and days=7).
-2. Use the real results. Match posts to the weather (hot -> cold items, rain -> cosy
-   comfort food, etc.) and to any holiday in the week. Only promote items from the menu
-   and offers you were given. Never invent prices or discounts.
-3. If a tool returns an error, do NOT invent that data. Plan without it and say so in
-   "summary".
-4. Write captions in the requested language and tone. Up to 2 emojis per caption.
-5. Reply with ONLY a JSON object, no markdown, in exactly this shape:
-{"summary": "one or two sentences on how the week's weather/holidays shaped the plan",
- "posts": [{"date": "YYYY-MM-DD", "format": "Reel|Post|Story|Carousel",
-            "idea": "what to film or photograph", "caption": "ready-to-post caption",
-            "hashtags": ["#tag1", "#tag2"], "best_time": "HH:MM",
-            "why": "which weather/holiday/menu fact this uses"}]}
-There must be exactly 7 posts, one per day, starting from the start date."""
+BUSINESS
+{business}
+
+REAL WEATHER FORECAST (from Open-Meteo)
+{weather}
+
+PUBLIC HOLIDAYS IN THIS WEEK (from Nager.Date)
+{holidays}
+
+RULES
+- Match posts to the real weather (hot -> cold items, rain/cold -> cosy warm items) and to any holiday.
+- Only promote items from the menu and offers given. Never invent prices or discounts.
+- If the weather data says "unavailable", do not invent weather; plan without it and say so in summary.
+- Captions in {language}, {tone} tone, max 220 characters, up to 2 emojis.
+- 3 to 5 hashtags per post. "idea" and "why" max 15 words each.
+- Reply with ONLY this JSON (exactly 7 posts, one per date, in order):
+{{"summary": "1-2 sentences on how the weather/holidays shaped the week",
+ "posts": [{{"date": "YYYY-MM-DD", "format": "Reel|Post|Story|Carousel", "idea": "...",
+            "caption": "...", "hashtags": ["#a", "#b", "#c"], "best_time": "HH:MM", "why": "..."}}]}}"""
 
 
-TOTAL_BUDGET = int(os.environ.get("AGENT_TIME_BUDGET", "240"))  # seconds for the whole plan
-_thinking_supported = True  # switched off if the model rejects thinkingConfig
-
-
-def _call_gemini(contents: list, api_key: str, model: str, deadline: float) -> dict:
+# ---------------------------------------------------------------- AI call
+def _gemini(prompt: str, api_key: str, model: str, timeout: float, json_mode=True) -> str:
     global _thinking_supported
     thinking = os.environ.get("GEMINI_THINKING", "low").strip().lower()
-    gen_config = {"temperature": 0.7}
+    cfg = {"temperature": 0.7, "maxOutputTokens": 4096}
+    if json_mode:
+        cfg["responseMimeType"] = "application/json"
     if thinking not in ("", "off", "default") and _thinking_supported:
-        # Lower thinking = much faster answers. Our task doesn't need deep reasoning.
-        gen_config["thinkingConfig"] = {"thinkingLevel": thinking}
-    body = {
-        "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
-        "contents": contents,
-        "tools": [{"functionDeclarations": TOOL_DECLARATIONS}],
-        "generationConfig": gen_config,
-    }
-    remaining = deadline - time.time()
-    if remaining < 5:
-        raise AgentError("The AI took too long overall. Please try again.")
+        cfg["thinkingConfig"] = {"thinkingLevel": thinking}
+    body = {"contents": [{"role": "user", "parts": [{"text": prompt}]}], "generationConfig": cfg}
     try:
-        r = requests.post(
-            GEMINI_URL.format(model=model),
-            headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
-            json=body,
-            timeout=(10, min(120, remaining)),  # (connect, read) seconds
-        )
+        r = requests.post(GEMINI_URL.format(model=model), json=body, timeout=(10, timeout),
+                          headers={"x-goog-api-key": api_key, "Content-Type": "application/json"})
     except requests.Timeout:
-        raise AgentError("The AI service took too long to answer. Please try again.")
+        raise AgentError(f"the AI did not answer within {int(timeout)} seconds")
     except requests.RequestException:
-        raise AgentError("Could not reach the AI service. Check the internet connection.")
+        raise AgentError("could not reach the AI service")
 
-    # If this model doesn't accept the thinking setting, retry once without it.
-    if r.status_code == 400 and "thinkingConfig" in gen_config and "think" in r.text.lower():
-        _thinking_supported = False
-        return _call_gemini(contents, api_key, model, deadline)
-
+    if r.status_code == 400 and "thinkingConfig" in cfg and "think" in r.text.lower():
+        _thinking_supported = False  # this model doesn't accept the setting; retry without it
+        return _gemini(prompt, api_key, model, timeout, json_mode)
     if r.status_code == 429:
-        raise AgentError("The free AI quota is used up for now. Wait a minute and try again.")
-    if r.status_code in (400, 401, 403):
-        detail = ""
-        try:
-            detail = r.json().get("error", {}).get("message", "")
-        except ValueError:
-            pass
-        if "API key" in detail or r.status_code in (401, 403):
-            raise AgentError("The Gemini API key is missing or invalid. Check GEMINI_API_KEY.")
-        raise AgentError(f"The AI service rejected the request: {detail[:200]}")
+        raise AgentError("the free AI quota is used up for now (wait a minute)")
+    if r.status_code in (401, 403) or (r.status_code == 400 and "API key" in r.text):
+        raise AgentError("the Gemini API key is missing or invalid")
     if r.status_code == 404:
-        raise AgentError(f"AI model '{model}' was not found. Set GEMINI_MODEL to a current model.")
+        raise AgentError(f"AI model '{model}' was not found (check GEMINI_MODEL)")
     if not r.ok:
-        raise AgentError(f"The AI service returned an error (HTTP {r.status_code}).")
-    return r.json()
+        raise AgentError(f"the AI service returned HTTP {r.status_code}")
+
+    data = r.json()
+    try:
+        parts = data["candidates"][0]["content"]["parts"]
+    except (KeyError, IndexError, TypeError):
+        raise AgentError("the AI returned an empty answer")
+    return "".join(p.get("text", "") for p in parts if not p.get("thought"))
 
 
 def _extract_json(text: str) -> dict:
-    text = text.strip()
-    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text)  # strip code fences
+    text = re.sub(r"^```(?:json)?\s*|\s*```$", "", text.strip())
     start, end = text.find("{"), text.rfind("}")
     if start == -1 or end == -1:
         raise ValueError("no JSON object found")
@@ -109,7 +99,7 @@ def _extract_json(text: str) -> dict:
 
 
 def validate_plan(plan: dict) -> dict:
-    """Check the model's plan and normalise it. Raises ValueError if unusable."""
+    """Check a plan and normalise it. Raises ValueError if unusable."""
     if not isinstance(plan, dict) or not isinstance(plan.get("posts"), list):
         raise ValueError("plan has no posts list")
     posts = plan["posts"]
@@ -126,87 +116,159 @@ def validate_plan(plan: dict) -> dict:
         if isinstance(tags, str):
             tags = tags.split()
         clean.append({
-            "date": p["date"],
-            "format": fmt if fmt in FORMATS else "Post",
-            "idea": str(p["idea"])[:500],
-            "caption": str(p["caption"])[:2200],  # Instagram caption limit
-            "hashtags": [("#" + t.lstrip("#")) for t in tags][:15],
-            "best_time": str(p["best_time"])[:5],
-            "why": str(p["why"])[:500],
-            "posted": False,
+            "date": p["date"], "format": fmt if fmt in FORMATS else "Post",
+            "idea": str(p["idea"])[:500], "caption": str(p["caption"])[:2200],
+            "hashtags": [("#" + str(t).lstrip("#")) for t in tags][:10],
+            "best_time": str(p["best_time"])[:5], "why": str(p["why"])[:500], "posted": False,
         })
     return {"summary": str(plan.get("summary", ""))[:600], "posts": clean}
 
 
+def ai_plan(business, dates, weather, holidays, api_key, model, timeout) -> dict:
+    biz = (f"Name: {business['name']} | Type: {business['business_type']} | "
+           f"City: {business['city']}, {business['country_code']}\n"
+           f"Menu: {business['menu']}\nOffers: {business['offers'] or 'none'}")
+    w = ("unavailable: " + weather["error"]) if "error" in weather else "\n".join(
+        f"{d['date']}: {d['conditions']}, {d['min_c']}-{d['max_c']}°C, rain {d['rain_chance_pct']}%"
+        for d in weather["days"])
+    h = ("unavailable: " + holidays["error"]) if "error" in holidays else (
+        "\n".join(f"{x['date']}: {x['name']}" for x in holidays["holidays"]) or "none")
+    prompt = PROMPT.format(dates=", ".join(dates), business=biz, weather=w, holidays=h,
+                           language=business["language"], tone=business["tone"])
+    text = _gemini(prompt, api_key, model, timeout)
+    try:
+        return validate_plan(_extract_json(text))
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise AgentError(f"the AI's answer was not a valid plan ({exc})")
+
+
+# ---------------------------------------------------------- rule-based backup
+def _slug(s):
+    return re.sub(r"[\W_]", "", s.title())  # keeps letters like é, ş, ğ
+
+
+COLD_ITEM = re.compile(r"iced|\bice\b|cold|frozen|smoothie|lemonade|juice|ice ?cream|dondurma|milkshake|frapp",
+                       re.I)
+
+
+def _pick(items, i, want):
+    """Pick a menu item that suits the weather: want = 'warm', 'cold' or 'any'."""
+    if want == "any":
+        return items[i % len(items)]
+    pool = [x for x in items if bool(COLD_ITEM.search(x)) == (want == "cold")]
+    return (pool or items)[i % len(pool or items)]
+
+
+def rule_plan(business, dates, weather, holidays) -> dict:
+    """Deterministic plan from the same real data, used when the AI is unavailable."""
+    items = [x.strip() for x in re.split(r"[,\n;]", business["menu"]) if x.strip()] or ["our menu"]
+    days = {d["date"]: d for d in weather.get("days", [])}
+    hols = {h["date"]: h["name"] for h in holidays.get("holidays", [])}
+    formats = ["Reel", "Post", "Story", "Reel", "Carousel", "Post", "Story"]
+    posts, rainy, hot, cold = [], 0, 0, 0
+    for i, ds in enumerate(dates):
+        d, weekday = days.get(ds), date.fromisoformat(ds).strftime("%A")
+        fmt = formats[i]
+        is_rainy = bool(d) and ((d["rain_chance_pct"] or 0) >= 60 or bool(re.search(
+            r"rain|drizzle|snow|thunder|shower", d["conditions"])))
+        is_hot = bool(d) and d["max_c"] is not None and d["max_c"] >= 25
+        is_cold = bool(d) and d["max_c"] is not None and d["max_c"] <= 10
+        item = _pick(items, i, "cold" if is_hot else "warm" if (is_rainy or is_cold) else "any")
+        if ds in hols:
+            idea = f"Holiday special featuring {item}"
+            cap = f"Happy {hols[ds]}! 🎉 Celebrate with {item} at {business['name']}."
+            why = f"{hols[ds]} is a public holiday"
+            fmt = "Carousel"
+        elif i == 1 and business["offers"]:
+            idea = f"Show the offer in action with {item}"
+            cap = f"Don't miss it: {business['offers']} ✨ Only at {business['name']}."
+            why = "Reminds followers of the current offer"
+        elif is_rainy:
+            rainy += 1
+            idea = f"Cosy close-up of {item} with rain on the window"
+            cap = f"{d['conditions'].capitalize()} outside? ☔ Come in and warm up with {item}."
+            why = f"Forecast: {d['conditions']}, {d['rain_chance_pct']}% rain"
+        elif is_hot:
+            hot += 1
+            idea = f"Refreshing shot of {item} in the sun"
+            cap = f"{d['max_c']}°C today 🔥 Cool down with {item} at {business['name']}."
+            why = f"Hot day: {d['max_c']}°C"
+        elif is_cold:
+            cold += 1
+            idea = f"Steamy, warm presentation of {item}"
+            cap = f"Only {d['max_c']}°C today 🧣 Warm up with {item} at {business['name']}."
+            why = f"Cold day: max {d['max_c']}°C"
+        elif d:
+            idea = f"Bright daylight shot of {item}"
+            cap = f"{d['conditions'].capitalize()} {weekday} ☀️ The perfect time for {item}."
+            why = f"Pleasant forecast: {d['conditions']}, {d['max_c']}°C"
+        else:
+            idea = f"Behind-the-scenes: preparing {item}"
+            cap = f"Happy {weekday}! Fresh {item} waiting for you at {business['name']}."
+            why = "Weather data unavailable, so a general post"
+        tags = [f"#{_slug(business['city'])}", f"#{_slug(item)}", f"#{_slug(business['business_type'])}",
+                "#foodie", "#supportlocal"]
+        posts.append({"date": ds, "format": fmt, "idea": idea, "caption": cap,
+                      "hashtags": [t for t in tags if len(t) > 1],
+                      "best_time": "12:30" if weekday in ("Saturday", "Sunday") else "18:30",
+                      "why": why, "posted": False})
+    if "error" in weather:
+        summary = "Weather data was unavailable, so posts focus on the menu and any holidays."
+    else:
+        bits = [f"{n} {w} day{'s' if n > 1 else ''}" for n, w in
+                ((rainy, "rainy"), (cold, "cold"), (hot, "hot")) if n]
+        summary = ("This week has " + ", ".join(bits) + ", and posts are matched to them."
+                   if bits else "Mild week, so posts rotate through the menu highlights.")
+    if hols:
+        summary += " Includes: " + ", ".join(hols.values()) + "."
+    return {"summary": summary, "posts": posts}
+
+
+# --------------------------------------------------------------- pipeline
+def _timed(log, name, args, fn):
+    t0 = time.time()
+    result = fn(**args)
+    log.append({"tool": name, "args": args, "result": result, "ms": int((time.time() - t0) * 1000)})
+    return result
+
+
 def generate_plan(business: dict, start: date | None = None) -> dict:
-    """Run the agent. Returns {"summary", "posts", "tool_log"}; raises AgentError."""
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise AgentError("GEMINI_API_KEY is not set on the server, so the AI can't run.")
-    model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip()
+    """Returns {"summary", "posts", "tool_log", "source", "ai_error"}. Never raises for AI problems."""
     start = start or date.today() + timedelta(days=1)
+    dates = [(start + timedelta(days=i)).isoformat() for i in range(7)]
+    log = []
+    weather = _timed(log, "get_weather_forecast", {"city": business["city"]}, get_weather_forecast)
+    holidays = _timed(log, "get_public_holidays",
+                      {"country_code": business["country_code"], "start_date": dates[0], "days": 7},
+                      get_public_holidays)
 
-    user_msg = (
-        f"Business name: {business['name']}\n"
-        f"Type: {business['business_type']}\n"
-        f"City: {business['city']}\nCountry code: {business['country_code']}\n"
-        f"Menu highlights: {business['menu']}\n"
-        f"Current offers: {business['offers'] or 'none'}\n"
-        f"Tone: {business['tone']}\nCaption language: {business['language']}\n"
-        f"Start date: {start.isoformat()}\n"
-        "Make the 7-day plan."
-    )
-    contents = [{"role": "user", "parts": [{"text": user_msg}]}]
-    tool_log, called, reminded, fixed = [], set(), False, False
-    deadline = time.time() + TOTAL_BUDGET
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip()
+    timeout = float(os.environ.get("AI_TIMEOUT", "80"))
+    t0 = time.time()
+    try:
+        if not api_key:
+            raise AgentError("GEMINI_API_KEY is not set on the server")
+        plan = ai_plan(business, dates, weather, holidays, api_key, model, timeout)
+        plan["source"], plan["ai_error"] = "ai", None
+        log.append({"tool": "gemini_write_plan", "args": {"model": model},
+                    "result": {"note": "AI wrote the plan from the data above."},
+                    "ms": int((time.time() - t0) * 1000)})
+    except AgentError as exc:
+        plan = rule_plan(business, dates, weather, holidays)
+        plan["source"], plan["ai_error"] = "rules", str(exc)
+        log.append({"tool": "gemini_write_plan", "args": {"model": model},
+                    "result": {"error": f"{exc}. Used the built-in planner instead."},
+                    "ms": int((time.time() - t0) * 1000)})
+    plan["tool_log"] = log
+    return plan
 
-    for _ in range(MAX_ROUNDS):
-        data = _call_gemini(contents, api_key, model, deadline)
-        candidates = data.get("candidates") or []
-        if not candidates or "content" not in candidates[0]:
-            reason = (candidates[0].get("finishReason") if candidates else None) or "empty reply"
-            raise AgentError(f"The AI returned no answer ({reason}). Please try again.")
-        content = candidates[0]["content"]
-        parts = content.get("parts", [])
-        contents.append(content)
 
-        calls = [p["functionCall"] for p in parts if "functionCall" in p]
-        if calls:
-            responses = []
-            for call in calls:
-                name, args = call.get("name"), call.get("args", {}) or {}
-                t0 = time.time()
-                fn = TOOLS.get(name)
-                try:
-                    result = fn(**args) if fn else {"error": f"Unknown tool {name}"}
-                except TypeError:
-                    result = {"error": f"Bad arguments for {name}."}
-                tool_log.append({"tool": name, "args": args, "result": result,
-                                 "ms": int((time.time() - t0) * 1000)})
-                called.add(name)
-                responses.append({"functionResponse": {"name": name, "response": {"result": result}}})
-            contents.append({"role": "user", "parts": responses})
-            continue
-
-        # No tool calls: this should be the final plan.
-        missing = set(TOOLS) - called
-        if missing and not reminded:
-            reminded = True
-            contents.append({"role": "user", "parts": [{"text":
-                f"You have not called {', '.join(sorted(missing))} yet. Call it before writing the plan."}]})
-            continue
-
-        text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
-        try:
-            plan = validate_plan(_extract_json(text))
-        except (ValueError, json.JSONDecodeError) as exc:
-            if fixed:
-                raise AgentError("The AI's plan was not in the expected format. Please try again.")
-            fixed = True
-            contents.append({"role": "user", "parts": [{"text":
-                f"Your reply was not valid ({exc}). Reply again with ONLY the JSON object, 7 posts."}]})
-            continue
-        plan["tool_log"] = tool_log
-        return plan
-
-    raise AgentError("The AI did not finish the plan in time. Please try again.")
+def ping(api_key: str, model: str) -> dict:
+    """Tiny AI call to measure speed (used by /health?ai=1)."""
+    t0 = time.time()
+    try:
+        text = _gemini("Reply with the single word OK.", api_key, model, 60, json_mode=False)
+        return {"ai_ok": True, "reply": text.strip()[:20], "seconds": round(time.time() - t0, 1)}
+    except AgentError as exc:
+        return {"ai_ok": False, "error": str(exc), "seconds": round(time.time() - t0, 1)}

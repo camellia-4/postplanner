@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 
 from flask import Flask, abort, flash, g, redirect, render_template, request, url_for
 
-from agent import AgentError, generate_plan
+from agent import generate_plan, ping
 
 app = Flask(__name__)
 app.secret_key = os.environ.get("SECRET_KEY", os.urandom(24))
@@ -49,6 +49,11 @@ def init_db():
         created_at TEXT NOT NULL, summary TEXT,
         posts_json TEXT NOT NULL, tool_log_json TEXT NOT NULL);
     """)
+    for col in ("source TEXT DEFAULT 'ai'", "ai_error TEXT"):  # upgrade older databases
+        try:
+            db.execute(f"ALTER TABLE plans ADD COLUMN {col}")
+        except sqlite3.OperationalError:
+            pass
     db.commit()
     db.close()
 
@@ -123,12 +128,12 @@ def load_business(bid):
 def business(bid):
     b = load_business(bid)
     plans = get_db().execute(
-        "SELECT id, created_at, summary, posts_json FROM plans WHERE business_id = ? ORDER BY id DESC",
+        "SELECT id, created_at, summary, posts_json, source FROM plans WHERE business_id = ? ORDER BY id DESC",
         (bid,)).fetchall()
     plan_rows = []
     for p in plans:
         posts = json.loads(p["posts_json"])
-        plan_rows.append({"id": p["id"], "created_at": p["created_at"], "summary": p["summary"],
+        plan_rows.append({"id": p["id"], "source": p["source"], "created_at": p["created_at"], "summary": p["summary"],
                           "first": posts[0]["date"], "last": posts[-1]["date"],
                           "posted": sum(1 for x in posts if x.get("posted"))})
     return render_template("business.html", b=b, plans=plan_rows)
@@ -149,18 +154,16 @@ def create_plan(bid):
     b = dict(load_business(bid))
     try:
         plan = generate_plan(b)
-    except AgentError as exc:
-        flash(str(exc), "error")
-        return redirect(url_for("business", bid=bid))
     except Exception:  # never show a stack trace to the user
         app.logger.exception("Unexpected agent failure")
         flash("Something unexpected went wrong while making the plan. Please try again.", "error")
         return redirect(url_for("business", bid=bid))
     db = get_db()
     cur = db.execute(
-        "INSERT INTO plans (business_id, created_at, summary, posts_json, tool_log_json) VALUES (?,?,?,?,?)",
+        "INSERT INTO plans (business_id, created_at, summary, posts_json, tool_log_json, source, ai_error)"
+        " VALUES (?,?,?,?,?,?,?)",
         (bid, now(), plan["summary"], json.dumps(plan["posts"], ensure_ascii=False),
-         json.dumps(plan["tool_log"], ensure_ascii=False)))
+         json.dumps(plan["tool_log"], ensure_ascii=False), plan["source"], plan["ai_error"]))
     db.commit()
     return redirect(url_for("plan_view", pid=cur.lastrowid))
 
@@ -221,7 +224,12 @@ def not_found(_e):
 
 @app.get("/health")
 def health():
-    return {"ok": True, "ai_key_set": bool(os.environ.get("GEMINI_API_KEY"))}
+    key = os.environ.get("GEMINI_API_KEY", "").strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip()
+    out = {"ok": True, "ai_key_set": bool(key), "model": model}
+    if request.args.get("ai") == "1" and key:  # /health?ai=1 runs a tiny AI speed test
+        out.update(ping(key, model))
+    return out
 
 
 init_db()

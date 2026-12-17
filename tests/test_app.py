@@ -119,65 +119,129 @@ class TestValidation(Base):
 
 
 class TestAgentFlow(Base):
-    def test_success_two_tools_called_and_plan_saved(self):
+    def test_success_data_fetched_then_one_ai_call(self):
         bid = self.make_business()
-        r, post = self.run_agent(bid, [gemini_reply(TOOL_CALLS), gemini_reply([{"text": plan_json()}])])
+        r, post = self.run_agent(bid, [gemini_reply([{"text": plan_json()}])])
         page = r.get_data(as_text=True)
         self.assertEqual(r.status_code, 200)
-        self.assertIn("2 tool calls", page)
-        self.assertIn("get_weather_forecast", page)
-        self.assertIn("light rain", page)          # real weather data shown
+        self.assertEqual(post.call_count, 1)                 # exactly one AI request
+        self.assertIn("Written by AI", page)
+        self.assertIn("3 steps", page)
+        self.assertIn("light rain", page)                    # real weather shown
         self.assertIn("No public holidays in TR", page)
         self.assertEqual(page.count('class="card post'), 7)
-        self.assertIn("#istanbulcafe", page)       # hashtag normalised
-        self.assertIn(">Reel<", page)              # format normalised
-        # Second Gemini call must carry the tool results back to the model.
-        sent = post.call_args_list[1].kwargs["json"]["contents"]
-        self.assertIn("functionResponse", json.dumps(sent))
+        self.assertIn("#istanbulcafe", page)
+        self.assertIn(">Reel<", page)
+        prompt = post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
+        self.assertIn("2026-12-19: light rain, 4-9°C, rain 80%", prompt)   # real data reaches the AI
+        cfg = post.call_args.kwargs["json"]["generationConfig"]
+        self.assertEqual(cfg["responseMimeType"], "application/json")
         with webapp.app.app_context():
-            self.assertEqual(webapp.get_db().execute("SELECT COUNT(*) FROM plans").fetchone()[0], 1)
+            row = webapp.get_db().execute("SELECT source FROM plans").fetchone()
+            self.assertEqual(row["source"], "ai")
 
     def test_failure_unknown_city_still_plans_honestly(self):
         bid = self.make_business(city="Xqzzy")
-        calls = [{"functionCall": {"name": "get_weather_forecast", "args": {"city": "Xqzzy"}}},
-                 TOOL_CALLS[1]]
-        r, _ = self.run_agent(bid, [gemini_reply(calls), gemini_reply([{"text": plan_json()}])])
+        r, post = self.run_agent(bid, [gemini_reply([{"text": plan_json()}])])
         page = r.get_data(as_text=True)
         self.assertIn("was not found by the weather service", page)
         self.assertIn("badge bad", page)
+        prompt = post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
+        self.assertIn("unavailable: City 'Xqzzy' was not found", prompt)
         self.assertEqual(page.count('class="card post'), 7)
 
-    def test_reminds_model_when_it_skips_tools(self):
+    def test_ai_timeout_falls_back_to_rules(self):
+        import requests
         bid = self.make_business()
-        r, post = self.run_agent(bid, [gemini_reply([{"text": plan_json()}]),
-                                       gemini_reply(TOOL_CALLS),
-                                       gemini_reply([{"text": plan_json()}])])
-        self.assertEqual(post.call_count, 3)
-        self.assertIn("2 tool calls", r.get_data(as_text=True))
+        r, _ = self.run_agent(bid, requests.Timeout())
+        page = r.get_data(as_text=True)
+        self.assertIn("Built-in planner used", page)
+        self.assertIn("did not answer within 80 seconds", page)
+        self.assertEqual(page.count('class="card post'), 7)
+        self.assertIn("Cosy close-up", page)       # rainy-day rule used real forecast
 
-    def test_bad_json_twice_gives_clear_error(self):
+    def test_bad_json_falls_back_to_rules(self):
         bid = self.make_business()
-        r, _ = self.run_agent(bid, [gemini_reply(TOOL_CALLS), gemini_reply([{"text": "not json"}]),
-                                    gemini_reply([{"text": plan_json(n=5)}])])
-        self.assertIn("not in the expected format", r.get_data(as_text=True))
+        r, _ = self.run_agent(bid, [gemini_reply([{"text": plan_json(n=5)}])])
+        page = r.get_data(as_text=True)
+        self.assertIn("Built-in planner used", page)
+        self.assertIn("expected 7", page)
 
-    def test_missing_key(self):
+    def test_missing_key_falls_back(self):
         os.environ.pop("GEMINI_API_KEY")
         bid = self.make_business()
         r, post = self.run_agent(bid, [])
         self.assertIn("GEMINI_API_KEY is not set", r.get_data(as_text=True))
         post.assert_not_called()
 
-    def test_rate_limit(self):
+    def test_rate_limit_falls_back(self):
         bid = self.make_business()
         r, _ = self.run_agent(bid, [FakeResp({"error": {}}, status=429)])
-        self.assertIn("free AI quota is used up", r.get_data(as_text=True))
+        page = r.get_data(as_text=True)
+        self.assertIn("free AI quota is used up", page)
+        self.assertEqual(page.count('class="card post'), 7)
+
+
+class TestRules(unittest.TestCase):
+    def test_rule_plan_uses_weather_holidays_offers(self):
+        import agent
+        biz = {"name": "Mavi", "city": "Istanbul", "business_type": "café",
+               "menu": "salep, iced latte", "offers": "2 for 1", "language": "English", "tone": "fun"}
+        dates = ["2026-12-31", "2027-01-01", "2027-01-02", "2027-01-03",
+                 "2027-01-04", "2027-01-05", "2027-01-06"]
+        weather = {"days": [{"date": d, "conditions": c, "max_c": t, "min_c": 1, "rain_chance_pct": p}
+                            for d, c, t, p in zip(dates, ["rain", "clear sky", "clear sky", "overcast",
+                                                          "clear sky", "clear sky", "clear sky"],
+                                                  [8, 12, 30, 5, 15, 15, 15], [90, 0, 0, 0, 0, 0, 0])]}
+        hol = {"holidays": [{"date": "2027-01-01", "name": "New Year's Day"}]}
+        plan = agent.rule_plan(biz, dates, weather, hol)
+        posts = plan["posts"]
+        self.assertEqual(len(posts), 7)
+        self.assertIn("warm up", posts[0]["caption"])          # rain
+        self.assertNotIn("iced", posts[0]["caption"])          # no iced drink on a rainy day
+        self.assertIn("iced latte", posts[2]["caption"])       # cold drink on the hot day
+        self.assertIn("New Year's Day", posts[1]["caption"])   # holiday beats offer
+        self.assertIn("Cool down", posts[2]["caption"])        # 30°C
+        self.assertIn("Only 5°C", posts[3]["caption"])         # cold
+        self.assertIn("New Year's Day", plan["summary"])
+        no_weather = agent.rule_plan(biz, dates, {"error": "x"}, {"holidays": []})
+        self.assertIn("unavailable", no_weather["summary"])
+        self.assertIn("2 for 1", no_weather["posts"][1]["caption"])
+
+
+class TestThinking(Base):
+    def test_low_thinking_sent(self):
+        import agent
+        agent._thinking_supported = True
+        bid = self.make_business()
+        _, post = self.run_agent(bid, [gemini_reply([{"text": plan_json()}])])
+        cfg = post.call_args_list[0].kwargs["json"]["generationConfig"]
+        self.assertEqual(cfg["thinkingConfig"], {"thinkingLevel": "low"})
+
+    def test_falls_back_if_model_rejects_thinking(self):
+        import agent
+        agent._thinking_supported = True
+        bid = self.make_business()
+        rejected = FakeResp({"error": {"message": "thinking_level is not supported"}}, status=400)
+        rejected.text = "thinking_level is not supported"
+        r, post = self.run_agent(bid, [rejected, gemini_reply([{"text": plan_json()}])])
+        self.assertIn("Written by AI", r.get_data(as_text=True))
+        self.assertNotIn("thinkingConfig", post.call_args_list[1].kwargs["json"]["generationConfig"])
+        agent._thinking_supported = True
+
+
+class TestHealth(Base):
+    def test_health_ai_ping(self):
+        with mock.patch("agent.requests.post", return_value=gemini_reply([{"text": "OK"}])):
+            data = self.c.get("/health?ai=1").get_json()
+        self.assertTrue(data["ai_ok"])
+        self.assertEqual(data["reply"], "OK")
 
 
 class TestEditing(Base):
     def test_edit_caption_and_mark_posted(self):
         bid = self.make_business()
-        r, _ = self.run_agent(bid, [gemini_reply(TOOL_CALLS), gemini_reply([{"text": plan_json()}])])
+        r, _ = self.run_agent(bid, [gemini_reply([{"text": plan_json()}])])
         pid = int(r.request.path.split("/")[-1])
         self.c.post(f"/plans/{pid}/posts/2", data={"caption": "My own caption", "posted": "on"})
         page = self.c.get(f"/plans/{pid}").get_data(as_text=True)

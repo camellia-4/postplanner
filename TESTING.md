@@ -1,7 +1,7 @@
 # Test record
 
 ## What ran (2026-12-18, in the build workspace, Python 3.13, Flask 3.1)
-`python -m unittest discover -s tests -v` → **12 tests, all passed.**
+`python -m unittest discover -s tests -v` → **16 tests, all passed** (after the redesign below).
 
 In these tests, **Gemini, Open-Meteo and Nager.Date were mocked.** They check the app's own logic, not the live services.
 
@@ -27,3 +27,13 @@ The UI was also opened in a headless browser with mocked data to check the home 
 - [ ] The deployed version on Render.
 
 Take screenshots of the live success run and the live failure run for your slides and as a backup.
+
+## Challenge found in the live test, and what changed
+- **Live result (2026-12-18, on Render):** every "Generate" failed with "The AI service took too long to answer."
+- **Cause:** the first design let the AI call the tools itself, so one plan needed 2–3 slow AI requests, each made with the model's default high "thinking" level.
+- **Change:**
+  1. The app now fetches the weather and holidays itself (about 1 s).
+  2. One AI request writes the plan, with low thinking, JSON output and shorter captions.
+  3. If the AI fails, a built-in rule-based planner writes the plan from the same real data, labelled "Built-in planner used".
+- **Diagnostic:** `/health?ai=1` measures how long a tiny AI request takes.
+- New tests: one AI call only; real data reaches the prompt; timeout, bad output and rate limits all fall back to rules; the rules match items to the weather (no iced drinks on rainy days).

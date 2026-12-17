@@ -30,6 +30,7 @@ button.danger:hover { color: var(--bad); border-color: var(--bad); }
 .small-btn { padding: .35rem .9rem; font-size: .9rem; }
 .flash { padding: .7rem 1rem; border-radius: 8px; margin-bottom: 1rem; }
 .flash.ok { background: #ebfbee; color: var(--good); } .flash.error { background: #fff5f5; color: var(--bad); }
+.flash.warn { background: #fff9db; color: #8a6100; }
 .flash ul { margin: .3rem 0 0; }
 .list { list-style: none; padding: 0; margin: 0; } .list li { padding: .7rem 0; border-bottom: 1px solid var(--line); }
 .list li:last-child { border-bottom: 0; } .list .muted { display: block; font-size: .88rem; }

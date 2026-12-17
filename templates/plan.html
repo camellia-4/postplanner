@@ -8,10 +8,17 @@
     <button class="ghost danger" type="submit">Delete plan</button>
   </form>
 </div>
+{% if p.source == 'rules' %}
+  <div class="flash warn"><strong>Built-in planner used.</strong> The AI wasn't available ({{ p.ai_error }}),
+    so PostPlanner wrote this plan with its own rules from the same real weather and holiday data.
+    Built-in captions are in English. You can generate again to try the AI.</div>
+{% else %}
+  <div class="flash ok"><strong>Written by AI</strong> from the real weather and holiday data below.</div>
+{% endif %}
 {% if p.summary %}<p class="summary">{{ p.summary }}</p>{% endif %}
 
 <details class="card agent" open>
-  <summary><strong>Agent activity</strong> · {{ tool_log|length }} tool call{{ '' if tool_log|length == 1 else 's' }}</summary>
+  <summary><strong>Activity</strong> · {{ tool_log|length }} step{{ '' if tool_log|length == 1 else 's' }}</summary>
   {% for t in tool_log %}
     <div class="call {% if t.result.error %}failed{% endif %}">
       <div><code>{{ t.tool }}({% for k, v in t.args.items() %}{{ k }}={{ v|tojson }}{% if not loop.last %}, {% endif %}{% endfor %})</code>
@@ -30,6 +37,8 @@
         {% if t.result.holidays %}
           <ul class="small">{% for h in t.result.holidays %}<li>{{ h.date }} · {{ h.name }}{% if h.local_name and h.local_name != h.name %} ({{ h.local_name }}){% endif %}</li>{% endfor %}</ul>
         {% else %}<p class="small">No public holidays in {{ t.result.country }} from {{ t.result.from }} to {{ t.result.to }}.</p>{% endif %}
+      {% elif t.result.note %}
+        <p class="small">{{ t.result.note }}</p>
       {% endif %}
     </div>
   {% else %}
