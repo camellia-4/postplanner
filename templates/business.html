@@ -1,0 +1,36 @@
+{% extends "base.html" %}
+{% block title %}{{ b.name }} · PostPlanner{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('index') }}">← All businesses</a></p>
+<section class="card">
+  <div class="head">
+    <div>
+      <h1>{{ b.name }}</h1>
+      <p class="muted">{{ b.business_type }} · {{ b.city }}, {{ b.country_code }} · tone: {{ b.tone }} · captions in {{ b.language }}</p>
+    </div>
+    <form method="post" action="{{ url_for('delete_business', bid=b.id) }}" data-confirm="Delete this business and all its plans?">
+      <button class="ghost danger" type="submit">Delete</button>
+    </form>
+  </div>
+  <p><strong>Menu:</strong> {{ b.menu }}</p>
+  {% if b.offers %}<p><strong>Offers:</strong> {{ b.offers }}</p>{% endif %}
+  <form method="post" action="{{ url_for('create_plan', bid=b.id) }}" data-slow="Agent is checking weather & holidays… (up to a minute)">
+    <button type="submit" class="big">Generate this week's plan</button>
+  </form>
+</section>
+
+<section class="card">
+  <h2>Saved plans</h2>
+  {% if plans %}
+    <ul class="list">
+    {% for p in plans %}
+      <li><a href="{{ url_for('plan_view', pid=p.id) }}"><strong>{{ p.first }} → {{ p.last }}</strong></a>
+        <span class="muted">made {{ p.created_at }} · {{ p.posted }}/7 posted</span>
+        {% if p.summary %}<div class="small">{{ p.summary }}</div>{% endif %}</li>
+    {% endfor %}
+    </ul>
+  {% else %}
+    <p class="muted">No plans yet.</p>
+  {% endif %}
+</section>
+{% endblock %}

@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block content %}
+<section class="hero">
+  <h1>A week of Instagram posts that fit <em>this</em> week.</h1>
+  <p>Tell PostPlanner about your business. Its AI agent checks your city's real weather forecast
+     and upcoming public holidays, then writes 7 ready-to-post ideas with captions.</p>
+</section>
+
+<div class="grid">
+  <section class="card">
+    <h2>New business</h2>
+    {% if errors %}
+      <div class="flash error"><strong>Please fix:</strong>
+        <ul>{% for e in errors %}<li>{{ e }}</li>{% endfor %}</ul></div>
+    {% endif %}
+    <form method="post" action="{{ url_for('create_business') }}" novalidate>
+      <label>Business name<input name="name" maxlength="60" value="{{ form.name }}" placeholder="Mavi Café"></label>
+      <div class="row">
+        <label>City<input name="city" maxlength="60" value="{{ form.city }}" placeholder="Istanbul"></label>
+        <label class="narrow">Country code<input name="country_code" maxlength="2" value="{{ form.country_code }}" placeholder="TR"></label>
+      </div>
+      <label>Business type<input name="business_type" maxlength="40" value="{{ form.business_type }}" placeholder="café, bakery, juice bar…"></label>
+      <label>Menu highlights<textarea name="menu" maxlength="600" rows="3" placeholder="iced latte, salep, cheesecake, simit">{{ form.menu }}</textarea></label>
+      <label>Current offers <span class="muted">(optional)</span><textarea name="offers" maxlength="300" rows="2" placeholder="2 coffees for 150 TL before 11:00">{{ form.offers }}</textarea></label>
+      <div class="row">
+        <label>Tone<select name="tone">{% for t in tones %}<option {% if form.tone == t %}selected{% endif %}>{{ t }}</option>{% endfor %}</select></label>
+        <label>Caption language<select name="language">{% for l in languages %}<option {% if form.language == l %}selected{% endif %}>{{ l }}</option>{% endfor %}</select></label>
+      </div>
+      <button type="submit">Save business</button>
+    </form>
+  </section>
+
+  <section class="card">
+    <h2>Your businesses</h2>
+    {% if businesses %}
+      <ul class="list">
+      {% for b in businesses %}
+        <li><a href="{{ url_for('business', bid=b.id) }}"><strong>{{ b.name }}</strong></a>
+          <span class="muted">{{ b.business_type }} · {{ b.city }}, {{ b.country_code }} · {{ b.plan_count }} plan{{ '' if b.plan_count == 1 else 's' }}</span></li>
+      {% endfor %}
+      </ul>
+    {% else %}
+      <p class="muted">No businesses yet. Add one on the left.</p>
+    {% endif %}
+  </section>
+</div>
+{% endblock %}

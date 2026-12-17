@@ -1,0 +1,61 @@
+{% extends "base.html" %}
+{% block title %}Plan · {{ p.business_name }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('business', bid=p.bid) }}">← {{ p.business_name }}</a></p>
+<div class="head">
+  <h1>Weekly plan · {{ posts[0].date }} → {{ posts[-1].date }}</h1>
+  <form method="post" action="{{ url_for('delete_plan', pid=p.id) }}" data-confirm="Delete this plan?">
+    <button class="ghost danger" type="submit">Delete plan</button>
+  </form>
+</div>
+{% if p.summary %}<p class="summary">{{ p.summary }}</p>{% endif %}
+
+<details class="card agent" open>
+  <summary><strong>Agent activity</strong> · {{ tool_log|length }} tool call{{ '' if tool_log|length == 1 else 's' }}</summary>
+  {% for t in tool_log %}
+    <div class="call {% if t.result.error %}failed{% endif %}">
+      <div><code>{{ t.tool }}({% for k, v in t.args.items() %}{{ k }}={{ v|tojson }}{% if not loop.last %}, {% endif %}{% endfor %})</code>
+        <span class="muted">{{ t.ms }} ms</span>
+        {% if t.result.error %}<span class="badge bad">failed</span>{% else %}<span class="badge good">ok</span>{% endif %}</div>
+      {% if t.result.error %}
+        <p>Returned error: <strong>{{ t.result.error }}</strong></p>
+      {% elif t.tool == 'get_weather_forecast' %}
+        <p class="small">{{ t.result.location }}</p>
+        <div class="days">
+          {% for d in t.result.days %}
+            <div class="day"><b>{{ d.date[5:] }}</b><br>{{ d.conditions }}<br>{{ d.min_c }}–{{ d.max_c }}°C<br><span class="muted">rain {{ d.rain_chance_pct }}%</span></div>
+          {% endfor %}
+        </div>
+      {% elif t.tool == 'get_public_holidays' %}
+        {% if t.result.holidays %}
+          <ul class="small">{% for h in t.result.holidays %}<li>{{ h.date }} · {{ h.name }}{% if h.local_name and h.local_name != h.name %} ({{ h.local_name }}){% endif %}</li>{% endfor %}</ul>
+        {% else %}<p class="small">No public holidays in {{ t.result.country }} from {{ t.result.from }} to {{ t.result.to }}.</p>{% endif %}
+      {% endif %}
+    </div>
+  {% else %}
+    <p class="muted">The agent made no tool calls for this plan.</p>
+  {% endfor %}
+</details>
+
+<div class="posts">
+{% for post in posts %}
+  {% set i = loop.index0 %}
+  <article class="card post {% if post.posted %}done{% endif %}" id="post-{{ i }}">
+    <div class="head">
+      <span><b>{{ post.date }}</b> · {{ post.best_time }}</span>
+      <span class="badge fmt">{{ post.format }}</span>
+    </div>
+    <p><strong>Idea:</strong> {{ post.idea }}</p>
+    <form method="post" action="{{ url_for('update_post', pid=p.id, idx=i) }}">
+      <textarea name="caption" rows="5" maxlength="2200">{{ post.caption }}</textarea>
+      <p class="tags">{{ post.hashtags|join(' ') }}</p>
+      <p class="why">Why: {{ post.why }}</p>
+      <div class="row end">
+        <label class="check"><input type="checkbox" name="posted" {% if post.posted %}checked{% endif %}> Posted</label>
+        <button type="submit" class="small-btn">Save</button>
+      </div>
+    </form>
+  </article>
+{% endfor %}
+</div>
+{% endblock %}
