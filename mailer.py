@@ -51,7 +51,13 @@ def send_login_code(to_email: str, code: str) -> None:
         )
     except requests.RequestException:
         raise MailError("Couldn't reach the email service. Try again in a moment.")
-    if r.status_code in (401, 403):
-        raise MailError("The email service rejected the server's key or sender. Check the Brevo settings.")
     if not r.ok:
+        try:
+            detail = str(r.json().get("message", ""))[:200]
+        except ValueError:
+            detail = ""
+        print(f"[mailer] Brevo HTTP {r.status_code}: {detail}", flush=True)  # visible in Render logs
+        if r.status_code in (401, 403):
+            raise MailError("The email service refused the request"
+                            + (f" (Brevo says: {detail})" if detail else "") + ". Check the Brevo settings.")
         raise MailError(f"The email service returned an error (HTTP {r.status_code}). Try again.")
