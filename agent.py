@@ -44,24 +44,42 @@ Rules:
 There must be exactly 7 posts, one per day, starting from the start date."""
 
 
-def _call_gemini(contents: list, api_key: str, model: str) -> dict:
+TOTAL_BUDGET = int(os.environ.get("AGENT_TIME_BUDGET", "240"))  # seconds for the whole plan
+_thinking_supported = True  # switched off if the model rejects thinkingConfig
+
+
+def _call_gemini(contents: list, api_key: str, model: str, deadline: float) -> dict:
+    global _thinking_supported
+    thinking = os.environ.get("GEMINI_THINKING", "low").strip().lower()
+    gen_config = {"temperature": 0.7}
+    if thinking not in ("", "off", "default") and _thinking_supported:
+        # Lower thinking = much faster answers. Our task doesn't need deep reasoning.
+        gen_config["thinkingConfig"] = {"thinkingLevel": thinking}
     body = {
         "systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
         "contents": contents,
         "tools": [{"functionDeclarations": TOOL_DECLARATIONS}],
-        "generationConfig": {"temperature": 0.7},
+        "generationConfig": gen_config,
     }
+    remaining = deadline - time.time()
+    if remaining < 5:
+        raise AgentError("The AI took too long overall. Please try again.")
     try:
         r = requests.post(
             GEMINI_URL.format(model=model),
             headers={"x-goog-api-key": api_key, "Content-Type": "application/json"},
             json=body,
-            timeout=60,
+            timeout=(10, min(120, remaining)),  # (connect, read) seconds
         )
     except requests.Timeout:
         raise AgentError("The AI service took too long to answer. Please try again.")
     except requests.RequestException:
         raise AgentError("Could not reach the AI service. Check the internet connection.")
+
+    # If this model doesn't accept the thinking setting, retry once without it.
+    if r.status_code == 400 and "thinkingConfig" in gen_config and "think" in r.text.lower():
+        _thinking_supported = False
+        return _call_gemini(contents, api_key, model, deadline)
 
     if r.status_code == 429:
         raise AgentError("The free AI quota is used up for now. Wait a minute and try again.")
@@ -125,7 +143,7 @@ def generate_plan(business: dict, start: date | None = None) -> dict:
     api_key = os.environ.get("GEMINI_API_KEY", "").strip()
     if not api_key:
         raise AgentError("GEMINI_API_KEY is not set on the server, so the AI can't run.")
-    model = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip()
     start = start or date.today() + timedelta(days=1)
 
     user_msg = (
@@ -140,9 +158,10 @@ def generate_plan(business: dict, start: date | None = None) -> dict:
     )
     contents = [{"role": "user", "parts": [{"text": user_msg}]}]
     tool_log, called, reminded, fixed = [], set(), False, False
+    deadline = time.time() + TOTAL_BUDGET
 
     for _ in range(MAX_ROUNDS):
-        data = _call_gemini(contents, api_key, model)
+        data = _call_gemini(contents, api_key, model, deadline)
         candidates = data.get("candidates") or []
         if not candidates or "content" not in candidates[0]:
             reason = (candidates[0].get("finishReason") if candidates else None) or "empty reply"

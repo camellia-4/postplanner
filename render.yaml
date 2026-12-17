@@ -4,7 +4,7 @@ services:
     runtime: python
     plan: free
     buildCommand: pip install -r requirements.txt
-    startCommand: gunicorn app:app --timeout 120 --workers 1
+    startCommand: gunicorn app:app --timeout 300 --workers 1 --threads 4
     envVars:
       - key: PYTHON_VERSION
         value: "3.12.7"
@@ -12,5 +12,7 @@ services:
         sync: false        # you paste the key in the Render dashboard; never commit it
       - key: GEMINI_MODEL
         value: gemini-4-hydrogen
+      - key: GEMINI_THINKING
+        value: low
       - key: SECRET_KEY
         generateValue: true
