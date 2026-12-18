@@ -1,60 +1,47 @@
-# PostPlanner — Project Specification
+# PostPlanner: project specification (final version)
 
-**One sentence:** PostPlanner is an AI agent that writes a ready-to-post, 7-day Instagram plan for a small local food business. It checks the real weather forecast and upcoming public holidays for the shop's city first, so the posts fit the week.
+**One sentence:** PostPlanner writes a 7-day Instagram plan for a small local food business. It bases the plan on the real weather forecast and public holidays for the business's city, and saves the posts the owner chooses.
+
+**Live:** https://postplanner.onrender.com
 
 ## Audience
-Owners of small local food businesses (cafés, bakeries, dessert shops, juice bars) who run their own Instagram page with no marketing staff.
+Owners of small food businesses (cafés, bakeries, dessert shops) who run their own Instagram page with no marketing staff.
 
 ## Problem
-These owners know they should post regularly but have no time to plan. Generic AI prompts give generic posts that ignore what's actually happening that week. For example, a heatwave should mean cold drinks, a rainy day should mean comfort food, and a public holiday should mean a holiday offer.
+These owners need fresh post ideas every week but have no time to plan them. Generic AI prompts ignore what's actually happening that week: rain, heat or a public holiday.
 
-## What the user achieves
-In about one minute, the owner gets a full week of post ideas. Each post includes a format, a caption, hashtags, a posting time and a reason. The plan is grounded in that week's real forecast and holidays and is saved so they can edit it and tick posts off as they publish them.
+## Core features
+1. **Business profile:** city, country, menu, offers, tone and caption language, with input validation.
+2. **Weekly plan:** the app fetches the weather (Open-Meteo, with MET Norway as backup) and the holidays (Nager.Date), then Gemini writes 7 posts in one call. If the AI fails, built-in rules write the plan from the same data, and the plan is labelled as such. Every step is shown with its result and timing.
+3. **Save and track:** save single posts ("✓ Saved"), edit or copy captions, and tick posts Posted. The dashboard shows the full plan history; Saved plans shows only the saved posts, grouped by week.
 
-## 3 core features
-1. **Business profile.** Enter the business name, city, country, type, menu highlights, current offers, tone and caption language. Saved in the database.
-2. **AI weekly plan (agent with 2 tools).** A Gemini agent calls:
-   - `get_weather_forecast(city)` → Open-Meteo geocoding + 7-day forecast (free, no key)
-   - `get_public_holidays(country_code, start_date, days)` → Nager.Date public holidays API (free, no key)
+**Plus:**
+- Login with a 6-digit code sent by email (Brevo).
+- Per-account privacy.
+- A permanent Postgres database (Neon).
+- An account page with data export and account deletion.
 
-   It then returns 7 structured posts. The page shows every tool call, its arguments and what it returned.
-3. **Saved plans.** You can see past plans, edit any caption, mark posts as posted, and delete a plan.
+## Demo flow
+Log in → open the business → Generate → open "How this plan was made" → save 2 posts → Saved plans → tick Posted.
 
-## Demo flow (fresh input → useful result)
-1. Create a profile: "Mavi Café", Istanbul, TR, café, menu "iced latte, salep, cheesecake", tone "friendly", language English.
-2. Click **Generate this week's plan**.
-3. Show the **Agent activity** panel: both tool calls with real forecast and holiday data.
-4. Point at a post whose "why" refers to the weather or a holiday.
-5. Edit one caption, mark it posted, then reload to show it was saved.
-6. Failure case: create a profile with a city that doesn't exist (e.g. "Xqzzy"). The weather tool returns "city not found", and the agent still produces a plan that says the weather data was unavailable instead of crashing or inventing weather.
+**Failure case:** an unknown city or country code (and/or the AI being down) → each step is labelled "failed" with its reason, the plan is still produced by the built-in planner, and no weather is invented.
 
 ## Architecture
-```
-Browser (HTML forms)
-   │
-Flask app (app.py) ── SQLite (businesses, plans)
-   │
-agent.py ── Gemini API (function calling loop, max 6 rounds)
-   │            │
-   │       tool calls
-   ▼            ▼
-tools.py: get_weather_forecast → Open-Meteo
-          get_public_holidays  → Nager.Date
-```
-- **Key technical decision:** the agent loop is written by hand against the Gemini REST API rather than through an SDK. This means every tool call is logged and shown in the UI, which is what the presentation needs.
-- **Secrets:** `GEMINI_API_KEY` is read from an environment variable only, never stored in code or the database.
+Browser → Flask app on Render (free) → Neon Postgres. The app calls Open-Meteo / MET Norway, Nager.Date, Gemini and Brevo over HTTPS, with all keys stored in environment variables.
+
+**Key decision:** version 1 was an agent (Gemini calling the two tools itself) and timed out on the free server. Version 2 fetches the data first and makes one AI call, with a rule-based fallback.
 
 ## Acceptance criteria
-- [ ] A profile with invalid input (empty name, bad country code, too-long menu) is rejected with a clear message.
-- [ ] Generating a plan triggers both tool calls, which are visible in the Agent activity panel.
-- [ ] A plan has exactly 7 posts with date, format, idea, caption, hashtags, time and reason.
-- [ ] Plans persist: reloading shows saved plans, edited captions and posted status.
-- [ ] Unknown city → the plan is still generated and the weather failure is shown honestly.
-- [ ] Missing or invalid API key, rate limits and timeouts → a readable error, not a crash.
-- [ ] The app runs online on a free host.
+- [x] Invalid input is rejected with clear messages.
+- [x] A plan has 7 posts and shows the weather, holiday and AI steps.
+- [x] Data persists across restarts (Postgres).
+- [x] Saving, unsaving and Posted work without a page reload; Saved plans shows only saved posts.
+- [x] Failures in the AI, weather, holidays or email give a readable message or a labelled fallback.
+- [x] Users can't see each other's data.
+- [x] Online on a free host.
 
-## Known limitations (honest)
-- On Render's free tier, the SQLite file is reset when the service redeploys or restarts, so saved data isn't permanent there.
-- The free web service sleeps after inactivity, so the first load can take about a minute.
-- No user accounts, so anyone with the link can see all profiles. Fine for a demo, not for production.
-- Gemini free tier has rate limits, so several generations in quick succession may be refused.
+## Known limitations
+- The AI step takes about a minute and sometimes fails (the fallback covers it).
+- Login emails may land in spam, because they're sent from a Gmail address.
+- The free server sleeps, so the first visit is slow.
+- Fallback captions are English only.

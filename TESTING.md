@@ -64,3 +64,17 @@ The UI was also clicked through in a headless browser (landing → login code �
 - **Automated tests:** 31, all passed.
 - **Real headless-browser run:** save turns the button into "✓ Saved" with no page reload, the counter goes to 2, editing a caption turns the button into "Save changes", the saved view shows 2 cards, and Remove leaves 1.
 - **A bug the browser run caught, which the unit tests had missed:** buttons named `action` hid the form's own address in JavaScript, so saves were sent to `/plans/[object RadioNodeList]`. Fixed by reading `getAttribute("action")`.
+
+## Version 4: Google ADK agent and removing posts (2026-12-18)
+- **ADK agent:** `adk_agent.py` (`PLANNER_MODE=adk`, the default). A Google ADK `Agent` gets two Python tools, `get_weather_forecast(city)` and `get_public_holidays(country_code, start_date, days)`. The model decides to call them, and each call is logged with the arguments the model chose. The UI marks those calls "called by the agent".
+- **Fallbacks:**
+  - If the agent times out (`ADK_TIMEOUT`, 150 s) or returns bad output, the built-in rules write the plan from the data the agent already fetched. The app fetches whatever is missing.
+  - If ADK isn't installed, the direct pipeline is used.
+  - `PLANNER_MODE=direct` switches the agent off.
+- **Remove:**
+  - On the full plan, "Remove" now takes a post out of the plan, and a "Show again" button restores it.
+  - On the saved view, "Remove" only unsaves the post.
+  - Root cause of the old bug: `button { display:inline-block }` overrode the `hidden` attribute, so a Remove button showed on unsaved posts and did nothing.
+- **Automated tests:** 38, all passed. The ADK tests use a small stand-in for the `google-adk` package, so they check this app's glue code (tools passed, docstrings, no default arguments, logging, timeout, fallbacks), **not the real ADK library**.
+- **Browser run:** removing 2 posts leaves 5 cards, which stay at 5 after a reload; "Show again" brings back 7. The ADK banner and the "called by the agent" badges render.
+- **NOT tested here:** the real `google-adk` package and real Gemini. The first live run is the real test.

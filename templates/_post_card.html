@@ -23,7 +23,11 @@
       {% endif %}
       <span class="actions">
         <button type="button" class="ghost small-btn" data-copy>Copy</button>
-        <button type="submit" name="action" value="unsave" class="ghost small-btn remove-btn" {% if not post.saved %}hidden{% endif %}>Remove</button>
+        {% if mode == 'full' %}
+        <button type="submit" name="action" value="hide" class="ghost small-btn remove-btn" title="Remove this post from the plan">Remove</button>
+        {% else %}
+        <button type="submit" name="action" value="unsave" class="ghost small-btn remove-btn" title="Remove from Saved plans">Remove</button>
+        {% endif %}
         <button type="submit" name="action" value="save" class="small-btn save-btn {% if post.saved %}saved{% endif %}">{% if post.saved %}✓ Saved{% else %}Save{% endif %}</button>
       </span>
     </div>

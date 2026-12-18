@@ -13,6 +13,8 @@
   <div class="flash warn"><strong>Built-in planner used.</strong> The AI wasn't available ({{ p.ai_error }}),
     so PostPlanner wrote this plan with its own rules from the same real weather and holiday data.
     Built-in captions are in English. You can generate again to try the AI.</div>
+{% elif p.source == 'adk' %}
+  <div class="flash ok"><strong>Written by an AI agent</strong> (Google ADK) that called the weather and holiday tools itself. See the calls below.</div>
 {% else %}
   <div class="flash ok"><strong>Written by AI</strong> from the real weather and holiday data below.</div>
 {% endif %}
@@ -23,7 +25,7 @@
   {% for t in tool_log %}
     <div class="call {% if t.result.error %}failed{% endif %}">
       <div><code>{{ t.tool }}({% for k, v in t.args.items() %}{{ k }}={{ v|tojson }}{% if not loop.last %}, {% endif %}{% endfor %})</code>
-        <span class="muted">{{ t.ms }} ms</span>
+        <span class="muted">{{ t.ms }} ms</span>{% if t.by == 'agent' %}<span class="badge fmt">called by the agent</span>{% endif %}
         {% if t.result.error %}<span class="badge bad">failed</span>{% else %}<span class="badge good">ok</span>{% endif %}</div>
       {% if t.result.error %}
         <p>Returned error: <strong>{{ t.result.error }}</strong></p>
@@ -47,12 +49,18 @@
 </details>
 
 <div class="savebar">
-  <span><strong id="saved-count">{{ saved_count }}</strong> of {{ posts|length }} posts saved. Save the ones you want to use; they appear in <a href="{{ url_for('saved_view', pid=p.id) }}">Saved plans</a>.</span>
+  <span><strong id="saved-count">{{ saved_count }}</strong> saved. Save the posts you want (they appear in <a href="{{ url_for('saved_view', pid=p.id) }}">Saved plans</a>) and remove the ones you don't like.</span>
+  <form method="post" action="{{ url_for('restore_posts', pid=p.id) }}" id="restore-form" {% if not hidden_count %}hidden{% endif %}>
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <button type="submit" class="ghost small-btn"><span id="hidden-count">{{ hidden_count }}</span> removed · Show again</button>
+  </form>
 </div>
 <div class="posts">
 {% for post in posts %}
+  {% if not post.hidden %}
   {% set i = loop.index0 %}{% set mode = 'full' %}
   {% include "_post_card.html" %}
+  {% endif %}
 {% endfor %}
 </div>
 {% endblock %}

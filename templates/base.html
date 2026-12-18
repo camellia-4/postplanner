@@ -63,7 +63,7 @@
     // Save / Remove a post without reloading the page.
     document.querySelectorAll("form[data-ajax]").forEach(form => {
       const card = form.closest(".post");
-      const saveBtn = form.querySelector(".save-btn"), removeBtn = form.querySelector(".remove-btn");
+      const saveBtn = form.querySelector(".save-btn");
       const msg = form.querySelector(".form-msg");
       const markDirty = () => {
         if (saveBtn.classList.contains("saved")) { saveBtn.classList.remove("saved"); saveBtn.textContent = "Save changes"; }
@@ -81,14 +81,20 @@
           const r = await fetch(form.getAttribute("action"), { method: "POST", body: fd, headers: { "X-Requested-With": "fetch" } });
           const data = await r.json();
           if (!data.ok) { msg.textContent = data.message; msg.classList.add("err"); return; }
-          if (form.dataset.mode === "saved" && !data.saved) { card.remove(); if (!document.querySelector(".post")) location.reload(); return; }
-          saveBtn.classList.toggle("saved", data.saved);
-          saveBtn.textContent = data.saved ? "✓ Saved" : "Save";
-          removeBtn.hidden = !data.saved;
-          card.classList.toggle("is-saved", data.saved);
-          card.classList.toggle("done", form.dataset.mode === "saved" && data.posted);
           const count = document.getElementById("saved-count");
           if (count) count.textContent = data.saved_count;
+          if (data.hidden || (form.dataset.mode === "saved" && !data.saved)) {
+            card.remove();
+            const hc = document.getElementById("hidden-count"), rf = document.getElementById("restore-form");
+            if (hc) hc.textContent = data.hidden_count;
+            if (rf) rf.hidden = !data.hidden_count;
+            if (!document.querySelector(".post")) location.reload();
+            return;
+          }
+          saveBtn.classList.toggle("saved", data.saved);
+          saveBtn.textContent = data.saved ? "✓ Saved" : "Save";
+          card.classList.toggle("is-saved", data.saved);
+          card.classList.toggle("done", form.dataset.mode === "saved" && data.posted);
         } catch (err) {
           msg.textContent = "Couldn't save. Check your connection and try again."; msg.classList.add("err");
         } finally { if (btn) btn.disabled = false; }

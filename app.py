@@ -270,7 +270,8 @@ def plan_summary_rows(where_sql, params, limit=None):
         saved = [x for x in posts if x.get("saved")]
         rows.append({"id": p["id"], "created_at": p["created_at"], "summary": p["summary"],
                      "source": p["source"], "business_name": p["business_name"], "bid": p["bid"],
-                     "first": posts[0]["date"], "last": posts[-1]["date"], "total": len(posts),
+                     "first": posts[0]["date"], "last": posts[-1]["date"],
+                     "total": sum(1 for x in posts if not x.get("hidden")),
                      "saved": len(saved), "posted": sum(1 for x in saved if x.get("posted"))})
     return rows
 
@@ -393,7 +394,23 @@ def plan_view(pid):
     p = load_plan(pid)
     posts = json.loads(p["posts_json"])
     return render_template("plan.html", p=p, posts=posts, tool_log=json.loads(p["tool_log_json"]),
-                           saved_count=sum(1 for x in posts if x.get("saved")))
+                           saved_count=sum(1 for x in posts if x.get("saved")),
+                           hidden_count=sum(1 for x in posts if x.get("hidden")))
+
+
+@app.post("/plans/<int:pid>/restore")
+@login_required
+def restore_posts(pid):
+    """Bring back every post that was removed from this plan."""
+    p = load_plan(pid)
+    posts = json.loads(p["posts_json"])
+    for x in posts:
+        x["hidden"] = False
+    d = db()
+    d.run("UPDATE plans SET posts_json = ? WHERE id = ?", (json.dumps(posts, ensure_ascii=False), pid))
+    d.commit()
+    flash("Removed posts are back.", "ok")
+    return redirect(url_for("plan_view", pid=pid))
 
 
 @app.get("/saved")
@@ -439,12 +456,16 @@ def update_post(pid, idx):
     def reply(ok, message, status=200):
         if wants_json():
             return jsonify(ok=ok, message=message, saved=bool(posts[idx].get("saved")),
-                           posted=bool(posts[idx].get("posted")),
-                           saved_count=sum(1 for x in posts if x.get("saved"))), status
+                           posted=bool(posts[idx].get("posted")), hidden=bool(posts[idx].get("hidden")),
+                           saved_count=sum(1 for x in posts if x.get("saved")),
+                           hidden_count=sum(1 for x in posts if x.get("hidden"))), status
         flash(message, "ok" if ok else "error")
         return redirect(back + (f"#post-{idx}" if ok else ""))
 
-    if action == "unsave":
+    if action == "hide":  # "Remove" on the full plan: take a post you don't like out of the plan
+        posts[idx].update(hidden=True, saved=False, posted=False)
+        message = f"Day {idx + 1} removed from the plan."
+    elif action == "unsave":  # "Remove" on the saved view: take it out of Saved plans only
         posts[idx]["saved"] = False
         posts[idx]["posted"] = False
         message = f"Day {idx + 1} removed from saved posts."
@@ -456,6 +477,7 @@ def update_post(pid, idx):
             return reply(False, "Instagram captions are limited to 2200 characters.", 400)
         posts[idx]["caption"] = caption
         posts[idx]["saved"] = True
+        posts[idx]["hidden"] = False
         if view == "saved":  # the Posted tick box lives on the saved view
             posts[idx]["posted"] = request.form.get("posted") == "on"
         message = f"Day {idx + 1} saved."

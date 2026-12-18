@@ -6,6 +6,7 @@
   --good: #2B8A3E; --bad: #D6336C; --warn-bg: #FFF4D6;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 input[type=checkbox] { accent-color: var(--coral); }
 body { margin: 0; font: 16px/1.55 "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", sans-serif; background: var(--bg); color: var(--ink); }
 a { color: var(--coral-dark); }
@@ -118,6 +119,6 @@ code { background: #FBEFE8; padding: .12rem .4rem; border-radius: 5px; font-size
 .saved-badge { margin-right: .2rem; }
 .actions { display: inline-flex; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
 .form-msg { margin: 0; font-size: .85rem; min-height: 0; } .form-msg.err { color: var(--bad); margin-bottom: .4rem; }
-.savebar { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .7rem 1rem; margin-bottom: 1rem; }
+.savebar { display: flex; justify-content: space-between; align-items: center; gap: 1rem; flex-wrap: wrap; background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .7rem 1rem; margin-bottom: 1rem; }
 .saved-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
 .week h2 { color: var(--coral-dark); }

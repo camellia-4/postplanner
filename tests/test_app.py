@@ -105,6 +105,7 @@ class Base(unittest.TestCase):
         OPEN_METEO_DOWN["on"] = False
         agent._thinking_supported = True
         os.environ["GEMINI_API_KEY"] = "test-key"
+        os.environ["PLANNER_MODE"] = "direct"     # ADK tests switch this on themselves
         self.c = webapp.app.test_client()
         with webapp.app.app_context():
             d = webapp.db()
@@ -351,7 +352,8 @@ class TestPlans(Base):
         r = self.save(pid, 2, "My own caption")
         self.assertEqual(r.status_code, 200)
         self.assertEqual(r.get_json(), {"ok": True, "message": "Day 3 saved.", "saved": True,
-                                        "posted": False, "saved_count": 1})
+                                        "posted": False, "saved_count": 1, "hidden": False,
+                                        "hidden_count": 0})
         page = self.c.get(f"/plans/{pid}").get_data(as_text=True)
         self.assertIn("My own caption", page)
         self.assertIn("✓ Saved", page)                       # button shows Saved after reload too
@@ -397,6 +399,165 @@ class TestPlans(Base):
         r = self.c.post(f"/plans/{pid}/posts/2", data={"caption": "No JS", "action": "save"})
         self.assertEqual(r.status_code, 302)                 # plain form post still works
         self.assertEqual(self.c.post(f"/plans/{pid}/posts/9", data={"caption": "x"}).status_code, 404)
+
+
+class TestRemovePosts(Base):
+    def setUp(self):
+        super().setUp()
+        self.login()
+        bid = self.make_business()
+        r, _ = self.run_agent(bid, [gemini_reply([{"text": plan_json()}])])
+        self.pid = int(r.request.path.split("/")[-1])
+
+    def post(self, idx, action, **extra):
+        data = {"action": action, "caption": f"Caption {idx}", "view": "full"}
+        data.update(extra)
+        return self.c.post(f"/plans/{self.pid}/posts/{idx}", data=data, headers={"X-Requested-With": "fetch"})
+
+    def test_remove_takes_post_out_of_plan_and_restore_brings_it_back(self):
+        page = self.c.get(f"/plans/{self.pid}").get_data(as_text=True)
+        self.assertEqual(page.count('value="hide"'), 7)           # Remove shows on every post
+        self.post(1, "save")
+        r = self.post(1, "hide")
+        self.assertEqual(r.get_json()["hidden"], True)
+        self.assertEqual(r.get_json()["saved_count"], 0)          # a removed post is no longer saved
+        self.post(3, "hide")
+        page = self.c.get(f"/plans/{self.pid}").get_data(as_text=True)
+        self.assertEqual(page.count('class="card post'), 5)
+        self.assertNotIn("Caption 1 ☕", page)
+        self.assertIn('<span id="hidden-count">2</span> removed', page)
+        self.assertIn("0/5 saved", self.c.get("/dashboard").get_data(as_text=True))
+        self.c.post(f"/plans/{self.pid}/restore")
+        page = self.c.get(f"/plans/{self.pid}").get_data(as_text=True)
+        self.assertEqual(page.count('class="card post'), 7)
+        self.assertIn('id="restore-form" hidden', page)
+
+    def test_remove_on_saved_view_only_unsaves(self):
+        self.post(2, "save")
+        self.c.post(f"/plans/{self.pid}/posts/2", data={"action": "unsave", "view": "saved"},
+                    headers={"X-Requested-With": "fetch"})
+        page = self.c.get(f"/plans/{self.pid}").get_data(as_text=True)
+        self.assertEqual(page.count('class="card post'), 7)       # still in the full plan
+
+
+def fake_adk_modules(final_text, delay=0.0, call_tools=True):
+    """A small stand-in for google-adk so the agent path runs without the real package."""
+    import asyncio
+    import types as pytypes
+
+    class Obj:
+        def __init__(self, *a, **k):
+            self.__dict__.update(k)
+
+    class Agent(Obj):
+        created = []
+
+        def __init__(self, **k):
+            super().__init__(**k)
+            Agent.created.append(self)
+
+    class Session:
+        id = "s1"
+
+    class InMemorySessionService:
+        async def create_session(self, **k):
+            return Session()
+
+    class Event:
+        def __init__(self, text):
+            self.content = Obj(parts=[Obj(text=text, thought=False)])
+
+        def is_final_response(self):
+            return True
+
+    class Runner:
+        def __init__(self, agent, app_name, session_service):
+            self.agent = agent
+
+        async def run_async(self, user_id, session_id, new_message):
+            tools = {t.__name__: t for t in self.agent.tools}
+            if call_tools:
+                tools["get_weather_forecast"](city="Istanbul")
+                tools["get_public_holidays"](country_code="TR", start_date="2026-12-19", days=7)
+            if delay:
+                await asyncio.sleep(delay)
+            yield Event(final_text)
+
+    mods = {}
+    for name in ("google.adk", "google.adk.agents", "google.adk.runners", "google.adk.sessions",
+                 "google.genai", "google.genai.types"):
+        mods[name] = pytypes.ModuleType(name)
+    mods["google.adk.agents"].Agent = Agent
+    mods["google.adk.runners"].Runner = Runner
+    mods["google.adk.sessions"].InMemorySessionService = InMemorySessionService
+    t = mods["google.genai.types"]
+    t.Content = t.Part = t.GenerateContentConfig = t.ThinkingConfig = Obj
+    mods["google.genai"].types = t
+    if "google" not in sys.modules:
+        mods["google"] = pytypes.ModuleType("google")
+    return mods, Agent
+
+
+class TestADKAgent(Base):
+    def setUp(self):
+        super().setUp()
+        os.environ["PLANNER_MODE"] = "adk"
+        self.login()
+        self.bid = self.make_business()
+
+    def run_adk(self, mods):
+        with mock.patch.dict(sys.modules, mods):
+            return self.run_agent(self.bid, [])
+
+    def test_agent_calls_both_tools_and_writes_plan(self):
+        mods, Agent = fake_adk_modules(plan_json())
+        r, post = self.run_adk(mods)
+        page = r.get_data(as_text=True)
+        self.assertIn("Written by an AI agent", page)
+        self.assertEqual(page.count("called by the agent"), 2)
+        self.assertIn("Google ADK agent: made 2 tool calls above", page)
+        self.assertIn("light rain", page)                       # tool result shown
+        self.assertEqual(page.count('class="card post'), 7)
+        post.assert_not_called()                                # no direct Gemini call
+        a = Agent.created[-1]
+        self.assertEqual([t.__name__ for t in a.tools], ["get_weather_forecast", "get_public_holidays"])
+        self.assertTrue(all(t.__doc__ for t in a.tools))       # docstrings become tool descriptions
+        import inspect
+        for t in a.tools:                                       # Gemini rejects default values
+            self.assertTrue(all(p.default is inspect.Parameter.empty
+                                for p in inspect.signature(t).parameters.values()))
+
+    def test_agent_timeout_falls_back_with_real_data(self):
+        os.environ["ADK_TIMEOUT"] = "0.2"
+        try:
+            mods, _ = fake_adk_modules(plan_json(), delay=2)
+            r, _ = self.run_adk(mods)
+        finally:
+            os.environ.pop("ADK_TIMEOUT")
+        page = r.get_data(as_text=True)
+        self.assertIn("Built-in planner used", page)
+        self.assertIn("did not finish in time", page)
+        self.assertIn("Cosy close-up of salep", page)          # rules used the weather the agent fetched
+        self.assertEqual(page.count("get_weather_forecast("), 1) # not fetched twice
+
+    def test_agent_bad_output_falls_back(self):
+        mods, _ = fake_adk_modules("sorry, no plan")
+        r, _ = self.run_adk(mods)
+        self.assertIn("Built-in planner used", r.get_data(as_text=True))
+
+    def test_agent_without_tool_calls_fetches_data_for_fallback(self):
+        mods, _ = fake_adk_modules("not json", call_tools=False)
+        r, _ = self.run_adk(mods)
+        page = r.get_data(as_text=True)
+        self.assertIn("light rain", page)                       # app fetched the data itself
+
+    def test_adk_missing_uses_direct_pipeline(self):
+        with mock.patch.dict(sys.modules, {"google.adk": None, "google.adk.agents": None}):
+            r, post = self.run_agent(self.bid, [gemini_reply([{"text": plan_json()}])])
+        page = r.get_data(as_text=True)
+        self.assertIn("Google ADK is not available", page)
+        self.assertIn("Written by AI", page)
+        self.assertEqual(post.call_count, 1)
 
 
 class TestAccount(Base):

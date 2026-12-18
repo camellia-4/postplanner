@@ -8,6 +8,7 @@ Pipeline (simple and fast):
 
 Every step is logged with timing and shown in the UI ("Activity" panel).
 """
+import asyncio
 import json
 import os
 import re
@@ -239,18 +240,76 @@ def _timed(log, name, args, fn):
     return result
 
 
+def _business_message(business, dates):
+    return (f"Business: {business['name']} ({business['business_type']})\n"
+            f"City: {business['city']} | Country code: {business['country_code']}\n"
+            f"Menu: {business['menu']}\nOffers: {business['offers'] or 'none'}\n"
+            f"Tone: {business['tone']} | Caption language: {business['language']}\n"
+            f"Start date: {dates[0]} (plan these 7 dates: {', '.join(dates)})\n"
+            "Plan the week.")
+
+
+def _last_result(log, tool):
+    for entry in reversed(log):
+        if entry["tool"] == tool:
+            return entry["result"]
+    return None
+
+
 def generate_plan(business: dict, start: date | None = None) -> dict:
-    """Returns {"summary", "posts", "tool_log", "source", "ai_error"}. Never raises for AI problems."""
+    """Returns {"summary", "posts", "tool_log", "source", "ai_error"}. Never raises for AI problems.
+
+    PLANNER_MODE=adk (default): a Google ADK agent calls the weather and holiday tools itself,
+    then writes the plan. PLANNER_MODE=direct: the app fetches the data, then one Gemini call.
+    Either way, if the AI fails, the built-in rules write the plan from the same real data.
+    """
     start = start or date.today() + timedelta(days=1)
     dates = [(start + timedelta(days=i)).isoformat() for i in range(7)]
     log = []
+    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip()
+    mode = os.environ.get("PLANNER_MODE", "adk").strip().lower()
+    error = None
+
+    # 1) The ADK agent: the model decides to call the tools.
+    if mode == "adk" and api_key:
+        from adk_agent import ADKUnavailable, run_adk_agent
+        t0 = time.time()
+        try:
+            text = run_adk_agent(_business_message(business, dates), api_key, model,
+                                 float(os.environ.get("ADK_TIMEOUT", "150")), log)
+            plan = validate_plan(_extract_json(text))
+            plan.update(source="adk", ai_error=None, tool_log=log + [{
+                "tool": "adk_agent", "args": {"model": model},
+                "result": {"note": f"Google ADK agent: made {len(log)} tool call"
+                                   f"{'' if len(log) == 1 else 's'} above, then wrote the plan."},
+                "ms": int((time.time() - t0) * 1000)}])
+            return plan
+        except ADKUnavailable as exc:
+            log.append({"tool": "adk_agent", "args": {"model": model},
+                        "result": {"error": f"{exc}. Used the direct pipeline instead."}, "ms": 0})
+        except Exception as exc:  # timeout, model or API error, bad JSON
+            reason = ("the agent did not finish in time" if isinstance(exc, (TimeoutError, asyncio.TimeoutError))
+                      else f"the agent failed ({type(exc).__name__}: {str(exc)[:120]})")
+            log.append({"tool": "adk_agent", "args": {"model": model},
+                        "result": {"error": f"{reason}. Used the built-in planner instead."},
+                        "ms": int((time.time() - t0) * 1000)})
+            # Use whatever real data the agent already fetched; fetch the rest now.
+            weather = _last_result(log, "get_weather_forecast") or _timed(
+                log, "get_weather_forecast", {"city": business["city"]}, get_weather_forecast)
+            holidays = _last_result(log, "get_public_holidays") or _timed(
+                log, "get_public_holidays",
+                {"country_code": business["country_code"], "start_date": dates[0], "days": 7},
+                get_public_holidays)
+            plan = rule_plan(business, dates, weather, holidays)
+            plan.update(source="rules", ai_error=reason, tool_log=log)
+            return plan
+
+    # 2) Direct pipeline: the app fetches the data, then one AI call.
     weather = _timed(log, "get_weather_forecast", {"city": business["city"]}, get_weather_forecast)
     holidays = _timed(log, "get_public_holidays",
                       {"country_code": business["country_code"], "start_date": dates[0], "days": 7},
                       get_public_holidays)
-
-    api_key = os.environ.get("GEMINI_API_KEY", "").strip()
-    model = os.environ.get("GEMINI_MODEL", "gemini-4-hydrogen").strip()
     timeout = float(os.environ.get("AI_TIMEOUT", "80"))
     t0 = time.time()
     try:
