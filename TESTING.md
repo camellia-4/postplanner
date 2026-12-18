@@ -78,3 +78,8 @@ The UI was also clicked through in a headless browser (landing → login code �
 - **Automated tests:** 38, all passed. The ADK tests use a small stand-in for the `google-adk` package, so they check this app's glue code (tools passed, docstrings, no default arguments, logging, timeout, fallbacks), **not the real ADK library**.
 - **Browser run:** removing 2 posts leaves 5 cards, which stay at 5 after a reload; "Show again" brings back 7. The ADK banner and the "called by the agent" badges render.
 - **NOT tested here:** the real `google-adk` package and real Gemini. The first live run is the real test.
+
+## Version 4.1: busy-model handling (2026-12-18)
+- **Live result:** ADK ran on Render, but Gemini answered `503 UNAVAILABLE: This model is currently experiencing high demand`. The fallback produced a plan from the real weather (Open-Meteo, 903 ms) and holidays (198 ms).
+- **Change:** on a busy, rate-limited or not-found model, the agent now retries once after 3 s, then tries each model in `GEMINI_FALLBACK_MODELS`. Only then does the built-in planner take over. Every attempt is listed in "How this plan was made".
+- **Tests:** 40, all passed. They include: busy model → retry → backup model writes the plan; busy everywhere → rules with real data. The ADK stand-in is used, as before.

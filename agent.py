@@ -274,26 +274,55 @@ def generate_plan(business: dict, start: date | None = None) -> dict:
     # 1) The ADK agent: the model decides to call the tools.
     if mode == "adk" and api_key:
         from adk_agent import ADKUnavailable, run_adk_agent
-        t0 = time.time()
-        try:
-            text = run_adk_agent(_business_message(business, dates), api_key, model,
-                                 float(os.environ.get("ADK_TIMEOUT", "150")), log)
-            plan = validate_plan(_extract_json(text))
-            plan.update(source="adk", ai_error=None, tool_log=log + [{
-                "tool": "adk_agent", "args": {"model": model},
-                "result": {"note": f"Google ADK agent: made {len(log)} tool call"
-                                   f"{'' if len(log) == 1 else 's'} above, then wrote the plan."},
-                "ms": int((time.time() - t0) * 1000)}])
-            return plan
-        except ADKUnavailable as exc:
-            log.append({"tool": "adk_agent", "args": {"model": model},
-                        "result": {"error": f"{exc}. Used the direct pipeline instead."}, "ms": 0})
-        except Exception as exc:  # timeout, model or API error, bad JSON
-            reason = ("the agent did not finish in time" if isinstance(exc, (TimeoutError, asyncio.TimeoutError))
-                      else f"the agent failed ({type(exc).__name__}: {str(exc)[:120]})")
-            log.append({"tool": "adk_agent", "args": {"model": model},
-                        "result": {"error": f"{reason}. Used the built-in planner instead."},
-                        "ms": int((time.time() - t0) * 1000)})
+        backups = [m.strip() for m in os.environ.get("GEMINI_FALLBACK_MODELS", "").split(",") if m.strip()]
+        attempts = [model, model] + [m for m in backups if m != model]   # retry once, then backups
+        deadline = time.time() + float(os.environ.get("ADK_TIMEOUT", "150"))
+        reason, adk_missing = "the agent did not run", False
+        for n, m in enumerate(attempts):
+            remaining = deadline - time.time()
+            if n > 0 and remaining < 10:     # not enough time left for another try
+                reason = "the agent ran out of time"
+                log.append({"tool": "adk_agent", "args": {"model": m},
+                            "result": {"error": f"{reason}. Used the built-in planner instead."}, "ms": 0})
+                break
+            t0 = time.time()
+            try:
+                text = run_adk_agent(_business_message(business, dates), api_key, m, remaining, log)
+                plan = validate_plan(_extract_json(text))
+                calls = sum(1 for e in log if e.get("by") == "agent")
+                plan.update(source="adk", ai_error=None, tool_log=log + [{
+                    "tool": "adk_agent", "args": {"model": m},
+                    "result": {"note": f"Google ADK agent: made {calls} tool call{'' if calls == 1 else 's'} "
+                                       "above, then wrote the plan."},
+                    "ms": int((time.time() - t0) * 1000)}])
+                return plan
+            except ADKUnavailable as exc:
+                log.append({"tool": "adk_agent", "args": {"model": m},
+                            "result": {"error": f"{exc}. Used the direct pipeline instead."}, "ms": 0})
+                adk_missing = True
+                break
+            except Exception as exc:  # timeout, busy model, API error, bad JSON
+                if isinstance(exc, (TimeoutError, asyncio.TimeoutError)):
+                    reason = "the agent did not finish in time"
+                else:
+                    reason = f"the agent failed ({type(exc).__name__}: {str(exc)[:120]})"
+                text_exc = str(exc).upper()
+                busy = any(k in text_exc for k in ("503", "UNAVAILABLE", "OVERLOADED", "HIGH DEMAND",
+                                                   "429", "RESOURCE_EXHAUSTED", "404", "NOT_FOUND"))
+                last = n == len(attempts) - 1
+                if busy and not last:
+                    nxt = attempts[n + 1]
+                    log.append({"tool": "adk_agent", "args": {"model": m},
+                                "result": {"error": f"{reason}. Trying again with {nxt}."},
+                                "ms": int((time.time() - t0) * 1000)})
+                    if nxt == m:
+                        time.sleep(3)          # short pause before retrying the same model
+                    continue
+                log.append({"tool": "adk_agent", "args": {"model": m},
+                            "result": {"error": f"{reason}. Used the built-in planner instead."},
+                            "ms": int((time.time() - t0) * 1000)})
+                break
+        if not adk_missing:
             # Use whatever real data the agent already fetched; fetch the rest now.
             weather = _last_result(log, "get_weather_forecast") or _timed(
                 log, "get_weather_forecast", {"city": business["city"]}, get_weather_forecast)

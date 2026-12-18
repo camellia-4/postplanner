@@ -18,6 +18,8 @@ services:
         value: adk         # adk = Google ADK agent with 2 tools; direct = data first, one AI call
       - key: ADK_TIMEOUT
         value: "150"
+      - key: GEMINI_FALLBACK_MODELS
+        sync: false        # backup model name(s), comma-separated, used when the main model is busy
       - key: SECRET_KEY
         generateValue: true
       - key: DATABASE_URL

@@ -440,7 +440,7 @@ class TestRemovePosts(Base):
         self.assertEqual(page.count('class="card post'), 7)       # still in the full plan
 
 
-def fake_adk_modules(final_text, delay=0.0, call_tools=True):
+def fake_adk_modules(final_text, delay=0.0, call_tools=True, busy_models=()):
     """A small stand-in for google-adk so the agent path runs without the real package."""
     import asyncio
     import types as pytypes
@@ -475,6 +475,9 @@ def fake_adk_modules(final_text, delay=0.0, call_tools=True):
             self.agent = agent
 
         async def run_async(self, user_id, session_id, new_message):
+            if self.agent.model in busy_models:
+                raise RuntimeError("503 UNAVAILABLE. This model is currently experiencing high demand.")
+                yield  # makes this an async generator
             tools = {t.__name__: t for t in self.agent.tools}
             if call_tools:
                 tools["get_weather_forecast"](city="Istanbul")
@@ -550,6 +553,32 @@ class TestADKAgent(Base):
         r, _ = self.run_adk(mods)
         page = r.get_data(as_text=True)
         self.assertIn("light rain", page)                       # app fetched the data itself
+
+    def test_busy_model_retries_then_uses_backup_model(self):
+        os.environ["GEMINI_FALLBACK_MODELS"] = "backup-flash"
+        try:
+            mods, Agent = fake_adk_modules(plan_json(), busy_models=("gemini-4-hydrogen",))
+            with mock.patch("agent.time.sleep") as slept:
+                r, _ = self.run_adk(mods)
+        finally:
+            os.environ.pop("GEMINI_FALLBACK_MODELS")
+        page = r.get_data(as_text=True)
+        self.assertIn("Written by an AI agent", page)
+        self.assertEqual([a.model for a in Agent.created[-3:]],
+                         ["gemini-4-hydrogen", "gemini-4-hydrogen", "backup-flash"])
+        self.assertIn("Trying again with gemini-4-hydrogen", page)
+        self.assertIn("Trying again with backup-flash", page)
+        self.assertIn('adk_agent(model="backup-flash")', page)
+        slept.assert_called_once_with(3)
+
+    def test_busy_everywhere_falls_back_to_rules(self):
+        mods, _ = fake_adk_modules(plan_json(), busy_models=("gemini-4-hydrogen",))
+        with mock.patch("agent.time.sleep"):
+            r, _ = self.run_adk(mods)
+        page = r.get_data(as_text=True)
+        self.assertIn("Built-in planner used", page)
+        self.assertIn("high demand", page)
+        self.assertIn("light rain", page)                    # app fetched the real data for the rules
 
     def test_adk_missing_uses_direct_pipeline(self):
         with mock.patch.dict(sys.modules, {"google.adk": None, "google.adk.agents": None}):
