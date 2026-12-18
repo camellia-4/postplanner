@@ -54,3 +54,13 @@ The UI was also clicked through in a headless browser (landing → login code �
 - The real Postgres/Neon connection. The SQL is written to be portable and placeholders are converted, but this workspace has no Postgres.
 - Real email delivery through Brevo.
 - Real MET Norway and Nominatim responses. Their formats were coded from the services' documentation.
+
+## Version 3: saving posts (2026-12-18)
+- **How it works now:**
+  - The dashboard shows the full plan history, with all 7 posts in each plan.
+  - "Save" marks single posts, and the button turns into "✓ Saved" without reloading the page.
+  - "Saved plans" lists only the plans that have saved posts, grouped by week.
+  - Opening a saved plan shows only the saved posts. That's where "Posted" is ticked, and "Remove" unsaves a post.
+- **Automated tests:** 31, all passed.
+- **Real headless-browser run:** save turns the button into "✓ Saved" with no page reload, the counter goes to 2, editing a caption turns the button into "Save changes", the saved view shows 2 cards, and Remove leaves 1.
+- **A bug the browser run caught, which the unit tests had missed:** buttons named `action` hid the form's own address in JavaScript, so saves were sent to `/plans/[object RadioNodeList]`. Fixed by reading `getAttribute("action")`.

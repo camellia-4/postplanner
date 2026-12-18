@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Plan · {{ p.business_name }}{% endblock %}
 {% block content %}
-<p><a href="{{ url_for('business', bid=p.bid) }}">← {{ p.business_name }}</a></p>
+<p><a href="{{ url_for('dashboard') }}">← Dashboard</a> · <a href="{{ url_for('business', bid=p.bid) }}">{{ p.business_name }}</a></p>
 <div class="head">
   <h1>Weekly plan · {{ posts[0].date }} → {{ posts[-1].date }}</h1>
   <form method="post" action="{{ url_for('delete_plan', pid=p.id) }}" data-confirm="Delete this plan?">
@@ -46,29 +46,13 @@
   {% endfor %}
 </details>
 
+<div class="savebar">
+  <span><strong id="saved-count">{{ saved_count }}</strong> of {{ posts|length }} posts saved. Save the ones you want to use; they appear in <a href="{{ url_for('saved_view', pid=p.id) }}">Saved plans</a>.</span>
+</div>
 <div class="posts">
 {% for post in posts %}
-  {% set i = loop.index0 %}
-  <article class="card post {% if post.posted %}done{% endif %}" id="post-{{ i }}">
-    <div class="head">
-      <span><b>{{ post.date }}</b> · {{ post.best_time }}</span>
-      <span class="badge fmt">{{ post.format }}</span>
-    </div>
-    <p><strong>Idea:</strong> {{ post.idea }}</p>
-    <form method="post" action="{{ url_for('update_post', pid=p.id, idx=i) }}">
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <textarea name="caption" rows="5" maxlength="2200">{{ post.caption }}</textarea>
-      <p class="tags">{{ post.hashtags|join(' ') }}</p>
-      <p class="why">Why: {{ post.why }}</p>
-      <div class="row end">
-        <label class="check"><input type="checkbox" name="posted" {% if post.posted %}checked{% endif %}> Posted</label>
-        <span>
-          <button type="button" class="ghost small-btn" data-copy>Copy</button>
-          <button type="submit" class="small-btn">Save</button>
-        </span>
-      </div>
-    </form>
-  </article>
+  {% set i = loop.index0 %}{% set mode = 'full' %}
+  {% include "_post_card.html" %}
 {% endfor %}
 </div>
 {% endblock %}

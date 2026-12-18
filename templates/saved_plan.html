@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}Saved · {{ p.business_name }}{% endblock %}
+{% block content %}
+<p><a href="{{ url_for('saved') }}">← Saved plans</a></p>
+<div class="head">
+  <div>
+    <h1>{{ p.business_name }} · {{ first }} → {{ last }}</h1>
+    <p class="muted">Your saved posts from this plan. Tick <strong>Posted</strong> when you publish one.</p>
+  </div>
+  <a class="btn ghostbtn" href="{{ url_for('plan_view', pid=p.id) }}">Open full plan to add more</a>
+</div>
+{% if items %}
+  <div class="posts">
+  {% for i, post in items %}
+    {% set mode = 'saved' %}
+    {% include "_post_card.html" %}
+  {% endfor %}
+  </div>
+{% else %}
+  <section class="card"><p class="muted">No saved posts left in this plan.
+    <a href="{{ url_for('plan_view', pid=p.id) }}">Open the full plan</a> to save some.</p></section>
+{% endif %}
+{% endblock %}

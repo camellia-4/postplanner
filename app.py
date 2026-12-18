@@ -12,7 +12,7 @@ import time
 from datetime import datetime, timedelta, timezone
 from functools import wraps
 
-from flask import (Flask, Response, abort, flash, g, redirect, render_template, request,
+from flask import (Flask, Response, abort, flash, g, jsonify, redirect, render_template, request,
                    session, url_for)
 
 from agent import generate_plan, ping
@@ -267,10 +267,11 @@ def plan_summary_rows(where_sql, params, limit=None):
     rows = []
     for p in db().all(sql, params):
         posts = json.loads(p["posts_json"])
+        saved = [x for x in posts if x.get("saved")]
         rows.append({"id": p["id"], "created_at": p["created_at"], "summary": p["summary"],
                      "source": p["source"], "business_name": p["business_name"], "bid": p["bid"],
-                     "first": posts[0]["date"], "last": posts[-1]["date"],
-                     "posted": sum(1 for x in posts if x.get("posted")), "total": len(posts)})
+                     "first": posts[0]["date"], "last": posts[-1]["date"], "total": len(posts),
+                     "saved": len(saved), "posted": sum(1 for x in saved if x.get("posted"))})
     return rows
 
 
@@ -281,8 +282,9 @@ def dashboard():
     bs = user_businesses()
     plans = plan_summary_rows("b.user_id = ?", (g.user["id"],))
     stats = {"businesses": len(bs), "plans": len(plans),
-             "posted": sum(p["posted"] for p in plans), "total": sum(p["total"] for p in plans)}
-    return render_template("dashboard.html", stats=stats, recent=plans[:5], businesses=bs[:6])
+             "saved": sum(p["saved"] for p in plans), "posted": sum(p["posted"] for p in plans)}
+    return render_template("dashboard.html", stats=stats, history=plans[:8],
+                           more=len(plans) > 8, businesses=bs[:6])
 
 
 @app.get("/businesses")
@@ -380,37 +382,87 @@ def create_plan(bid):
 @app.get("/plans")
 @login_required
 def plans():
+    """Plan history: every plan ever generated, with all its posts."""
     return render_template("plans.html", plans=plan_summary_rows("b.user_id = ?", (g.user["id"],)))
 
 
 @app.get("/plans/<int:pid>")
 @login_required
 def plan_view(pid):
+    """The full plan (all 7 posts). Save the ones you like."""
     p = load_plan(pid)
-    return render_template("plan.html", p=p, posts=json.loads(p["posts_json"]),
-                           tool_log=json.loads(p["tool_log_json"]))
+    posts = json.loads(p["posts_json"])
+    return render_template("plan.html", p=p, posts=posts, tool_log=json.loads(p["tool_log_json"]),
+                           saved_count=sum(1 for x in posts if x.get("saved")))
+
+
+@app.get("/saved")
+@login_required
+def saved():
+    """Saved plans: only plans with at least one saved post, grouped by week."""
+    rows = [r for r in plan_summary_rows("b.user_id = ?", (g.user["id"],)) if r["saved"]]
+    weeks = {}
+    for r in rows:
+        weeks.setdefault((r["first"], r["last"]), []).append(r)
+    groups = [{"first": k[0], "last": k[1], "plans": v}
+              for k, v in sorted(weeks.items(), key=lambda kv: kv[0][0], reverse=True)]
+    return render_template("saved.html", groups=groups)
+
+
+@app.get("/saved/<int:pid>")
+@login_required
+def saved_view(pid):
+    """One saved plan: shows only the posts that were saved."""
+    p = load_plan(pid)
+    posts = json.loads(p["posts_json"])
+    items = [(i, x) for i, x in enumerate(posts) if x.get("saved")]
+    return render_template("saved_plan.html", p=p, items=items, first=posts[0]["date"],
+                           last=posts[-1]["date"])
+
+
+def wants_json():
+    return request.headers.get("X-Requested-With") == "fetch"
 
 
 @app.post("/plans/<int:pid>/posts/<int:idx>")
 @login_required
 def update_post(pid, idx):
+    """Save / update / remove one post. Answers JSON for the page's script, or redirects."""
     p = load_plan(pid)
     posts = json.loads(p["posts_json"])
     if not 0 <= idx < len(posts):
         abort(404)
-    caption = (request.form.get("caption") or "").strip()
-    if not caption:
-        flash(f"Day {idx + 1}: caption can't be empty.", "error")
-    elif len(caption) > 2200:
-        flash(f"Day {idx + 1}: Instagram captions are limited to 2200 characters.", "error")
+    action = request.form.get("action", "save")
+    view = request.form.get("view", "full")
+    back = url_for("saved_view" if view == "saved" else "plan_view", pid=pid)
+
+    def reply(ok, message, status=200):
+        if wants_json():
+            return jsonify(ok=ok, message=message, saved=bool(posts[idx].get("saved")),
+                           posted=bool(posts[idx].get("posted")),
+                           saved_count=sum(1 for x in posts if x.get("saved"))), status
+        flash(message, "ok" if ok else "error")
+        return redirect(back + (f"#post-{idx}" if ok else ""))
+
+    if action == "unsave":
+        posts[idx]["saved"] = False
+        posts[idx]["posted"] = False
+        message = f"Day {idx + 1} removed from saved posts."
     else:
+        caption = (request.form.get("caption") or "").strip()
+        if not caption:
+            return reply(False, "Caption can't be empty.", 400)
+        if len(caption) > 2200:
+            return reply(False, "Instagram captions are limited to 2200 characters.", 400)
         posts[idx]["caption"] = caption
-        posts[idx]["posted"] = request.form.get("posted") == "on"
-        d = db()
-        d.run("UPDATE plans SET posts_json = ? WHERE id = ?", (json.dumps(posts, ensure_ascii=False), pid))
-        d.commit()
-        flash(f"Day {idx + 1} saved.", "ok")
-    return redirect(url_for("plan_view", pid=pid) + f"#post-{idx}")
+        posts[idx]["saved"] = True
+        if view == "saved":  # the Posted tick box lives on the saved view
+            posts[idx]["posted"] = request.form.get("posted") == "on"
+        message = f"Day {idx + 1} saved."
+    d = db()
+    d.run("UPDATE plans SET posts_json = ? WHERE id = ?", (json.dumps(posts, ensure_ascii=False), pid))
+    d.commit()
+    return reply(True, message)
 
 
 @app.post("/plans/<int:pid>/delete")

@@ -1,18 +1,20 @@
 {% extends "base.html" %}
-{% block title %}Saved plans · PostPlanner{% endblock %}
+{% block title %}Plan history · PostPlanner{% endblock %}
 {% block content %}
-<h1>Saved plans</h1>
+<p><a href="{{ url_for('dashboard') }}">← Dashboard</a></p>
+<h1>Plan history</h1>
+<p class="muted">Every plan you've generated, with all 7 posts. Open one to save more posts.</p>
 <section class="card">
   {% if plans %}
     <table class="table">
-      <thead><tr><th>Business</th><th>Week</th><th>Made by</th><th>Progress</th><th></th></tr></thead>
+      <thead><tr><th>Business</th><th>Week</th><th>Made by</th><th>Saved</th><th></th></tr></thead>
       <tbody>
       {% for p in plans %}
         <tr>
           <td><a href="{{ url_for('business', bid=p.bid) }}">{{ p.business_name }}</a></td>
           <td>{{ p.first }} → {{ p.last }}</td>
           <td><span class="badge {{ 'good' if p.source != 'rules' else 'warnb' }}">{{ 'AI' if p.source != 'rules' else 'Built-in' }}</span></td>
-          <td><div class="progress"><i style="width: {{ (100 * p.posted / p.total)|round|int }}%"></i></div><span class="small muted">{{ p.posted }}/{{ p.total }}</span></td>
+          <td>{{ p.saved }}/{{ p.total }}</td>
           <td><a href="{{ url_for('plan_view', pid=p.id) }}">Open →</a></td>
         </tr>
       {% endfor %}

@@ -14,9 +14,9 @@
     <a class="brand" href="{{ url_for('dashboard') }}"><span class="dot"></span>PostPlanner</a>
     {% set ep = request.endpoint or '' %}
     <nav>
-      <a href="{{ url_for('dashboard') }}" class="{{ 'on' if ep == 'dashboard' }}">Dashboard</a>
+      <a href="{{ url_for('dashboard') }}" class="{{ 'on' if ep in ('dashboard', 'plans', 'plan_view') }}">Dashboard</a>
       <a href="{{ url_for('businesses') }}" class="{{ 'on' if ep in ('businesses', 'business', 'create_business', 'edit_business') }}">My businesses</a>
-      <a href="{{ url_for('plans') }}" class="{{ 'on' if ep in ('plans', 'plan_view') }}">Saved plans</a>
+      <a href="{{ url_for('saved') }}" class="{{ 'on' if ep in ('saved', 'saved_view') }}">Saved plans</a>
       <a href="{{ url_for('account') }}" class="{{ 'on' if ep == 'account' }}">Account</a>
     </nav>
     <form method="post" action="{{ url_for('logout') }}" class="logout">
@@ -60,6 +60,40 @@
         const old = b.textContent; b.textContent = "Copied"; setTimeout(() => b.textContent = old, 1500);
       });
     }));
+    // Save / Remove a post without reloading the page.
+    document.querySelectorAll("form[data-ajax]").forEach(form => {
+      const card = form.closest(".post");
+      const saveBtn = form.querySelector(".save-btn"), removeBtn = form.querySelector(".remove-btn");
+      const msg = form.querySelector(".form-msg");
+      const markDirty = () => {
+        if (saveBtn.classList.contains("saved")) { saveBtn.classList.remove("saved"); saveBtn.textContent = "Save changes"; }
+        msg.textContent = "";
+      };
+      form.querySelectorAll("textarea, input[type=checkbox]").forEach(el => el.addEventListener("input", markDirty));
+      form.addEventListener("submit", async e => {
+        e.preventDefault();
+        const fd = new FormData(form);
+        const btn = e.submitter;
+        if (btn && btn.name) fd.set(btn.name, btn.value);
+        if (btn) btn.disabled = true;
+        msg.textContent = ""; msg.className = "form-msg";
+        try {
+          const r = await fetch(form.getAttribute("action"), { method: "POST", body: fd, headers: { "X-Requested-With": "fetch" } });
+          const data = await r.json();
+          if (!data.ok) { msg.textContent = data.message; msg.classList.add("err"); return; }
+          if (form.dataset.mode === "saved" && !data.saved) { card.remove(); if (!document.querySelector(".post")) location.reload(); return; }
+          saveBtn.classList.toggle("saved", data.saved);
+          saveBtn.textContent = data.saved ? "✓ Saved" : "Save";
+          removeBtn.hidden = !data.saved;
+          card.classList.toggle("is-saved", data.saved);
+          card.classList.toggle("done", form.dataset.mode === "saved" && data.posted);
+          const count = document.getElementById("saved-count");
+          if (count) count.textContent = data.saved_count;
+        } catch (err) {
+          msg.textContent = "Couldn't save. Check your connection and try again."; msg.classList.add("err");
+        } finally { if (btn) btn.disabled = false; }
+      });
+    });
   </script>
 </body>
 </html>

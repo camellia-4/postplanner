@@ -69,7 +69,8 @@ input:focus, textarea:focus, select:focus { outline: 2px solid rgba(255,90,95,.3
 input.code { font-size: 1.6rem; letter-spacing: .4em; text-align: center; }
 textarea { resize: vertical; }
 .row { display: flex; gap: .8rem; } .row > * { flex: 1; } .row .narrow { flex: 0 0 7rem; }
-.row.end { justify-content: space-between; align-items: center; } .row.end > * { flex: 0 0 auto; }
+.row.end { justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .5rem; } .row.end > * { flex: 0 0 auto; }
+.row.end .actions { margin-left: auto; }
 button, .btn { display: inline-block; background: var(--coral); color: #fff; border: 0; border-radius: 10px; padding: .62rem 1.1rem; font: inherit; font-weight: 600; cursor: pointer; text-decoration: none; }
 button:hover, .btn:hover { background: var(--coral-dark); }
 button:disabled { opacity: .6; cursor: wait; }
@@ -108,3 +109,15 @@ code { background: #FBEFE8; padding: .12rem .4rem; border-radius: 5px; font-size
 .posts .card { margin: 0; } .post { border-top: 4px solid var(--coral); } .post.done { opacity: .6; border-top-color: var(--gold); }
 .tags { color: #C0392B; font-size: .88rem; margin: .45rem 0; } .why { color: var(--muted); font-size: .88rem; font-style: italic; }
 .check { display: flex; align-items: center; gap: .4rem; margin: 0; font-weight: 400; } .check input { width: auto; margin: 0; }
+
+/* saving posts */
+.save-btn.saved { background: #E9F7EC; color: var(--good); cursor: default; }
+.save-btn.saved:hover { background: #E9F7EC; }
+.remove-btn { color: var(--muted); }
+.post.is-saved { border-top-color: var(--good); }
+.saved-badge { margin-right: .2rem; }
+.actions { display: inline-flex; gap: .4rem; flex-wrap: wrap; justify-content: flex-end; }
+.form-msg { margin: 0; font-size: .85rem; min-height: 0; } .form-msg.err { color: var(--bad); margin-bottom: .4rem; }
+.savebar { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: .7rem 1rem; margin-bottom: 1rem; }
+.saved-row { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.week h2 { color: var(--coral-dark); }

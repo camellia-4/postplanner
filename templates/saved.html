@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Saved plans · PostPlanner{% endblock %}
+{% block content %}
+<h1>Saved plans</h1>
+<p class="muted">Only the posts you saved, grouped by week. To save more, open the full plan from your <a href="{{ url_for('dashboard') }}">dashboard</a>.</p>
+{% for g in groups %}
+  <section class="card week">
+    <h2>Week of {{ g.first }} → {{ g.last }}</h2>
+    <ul class="list">
+    {% for p in g.plans %}
+      <li class="saved-row">
+        <div>
+          <a href="{{ url_for('saved_view', pid=p.id) }}"><strong>{{ p.business_name }}</strong></a>
+          <span class="muted">{{ p.saved }} saved post{{ '' if p.saved == 1 else 's' }} · {{ p.posted }} posted · made {{ p.created_at }}</span>
+          <div class="progress"><i style="width: {{ (100 * p.posted / p.saved)|round|int }}%"></i></div>
+        </div>
+        <a class="btn small-btn" href="{{ url_for('saved_view', pid=p.id) }}">Open</a>
+      </li>
+    {% endfor %}
+    </ul>
+  </section>
+{% else %}
+  <section class="card">
+    <h2>No saved posts yet</h2>
+    <p class="muted">Open a plan from your dashboard and click <strong>Save</strong> on the posts you want to use.</p>
+    <a class="btn" href="{{ url_for('dashboard') }}">Go to dashboard</a>
+  </section>
+{% endfor %}
+{% endblock %}

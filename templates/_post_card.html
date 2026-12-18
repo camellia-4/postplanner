@@ -1,0 +1,31 @@
+{# One post card. Needs: post, i (index), p (plan row), mode = 'full' or 'saved' #}
+<article class="card post {% if post.saved %}is-saved{% endif %} {% if mode == 'saved' and post.posted %}done{% endif %}" id="post-{{ i }}">
+  <div class="head">
+    <span><b>{{ post.date }}</b> · {{ post.best_time }}</span>
+    <span>
+      {% if mode == 'full' and post.saved %}<span class="badge good saved-badge">Saved</span>{% endif %}
+      <span class="badge fmt">{{ post.format }}</span>
+    </span>
+  </div>
+  <p><strong>Idea:</strong> {{ post.idea }}</p>
+  <form method="post" action="{{ url_for('update_post', pid=p.id, idx=i) }}" data-ajax data-mode="{{ mode }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="view" value="{{ mode }}">
+    <textarea name="caption" rows="5" maxlength="2200">{{ post.caption }}</textarea>
+    <p class="tags">{{ post.hashtags|join(' ') }}</p>
+    <p class="why">Why: {{ post.why }}</p>
+    <p class="form-msg" aria-live="polite"></p>
+    <div class="row end">
+      {% if mode == 'saved' %}
+        <label class="check"><input type="checkbox" name="posted" {% if post.posted %}checked{% endif %}> Posted</label>
+      {% else %}
+        <span></span>
+      {% endif %}
+      <span class="actions">
+        <button type="button" class="ghost small-btn" data-copy>Copy</button>
+        <button type="submit" name="action" value="unsave" class="ghost small-btn remove-btn" {% if not post.saved %}hidden{% endif %}>Remove</button>
+        <button type="submit" name="action" value="save" class="small-btn save-btn {% if post.saved %}saved{% endif %}">{% if post.saved %}✓ Saved{% else %}Save{% endif %}</button>
+      </span>
+    </div>
+  </form>
+</article>

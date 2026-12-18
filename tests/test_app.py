@@ -245,6 +245,7 @@ class TestPrivacy(Base):
         self.assertEqual(other.get(f"/plans/{pid}").status_code, 404)
         self.assertEqual(other.post(f"/businesses/{bid}/delete").status_code, 404)
         self.assertEqual(other.post(f"/plans/{pid}/posts/0", data={"caption": "hacked"}).status_code, 404)
+        self.assertEqual(other.get(f"/saved/{pid}").status_code, 404)
         self.assertNotIn("Mavi", other.get("/dashboard").get_data(as_text=True))
 
 
@@ -290,7 +291,7 @@ class TestPlans(Base):
         prompt = post.call_args.kwargs["json"]["contents"][0]["parts"][0]["text"]
         self.assertIn("2026-12-19: light rain, 4-9°C, rain 80%", prompt)
         dash = self.c.get("/dashboard").get_data(as_text=True)
-        self.assertIn("0<small>/7</small>", dash)
+        self.assertIn("0/7 saved", dash)                     # plan is in the dashboard history
 
     def test_weather_backup_used_when_open_meteo_down(self):
         OPEN_METEO_DOWN["on"] = True
@@ -335,17 +336,67 @@ class TestPlans(Base):
         self.assertIn("which is the limit", r.get_data(as_text=True))
         post.assert_not_called()
 
-    def test_edit_caption_mark_posted_and_progress(self):
+    def make_plan(self):
         bid = self.make_business()
         r, _ = self.run_agent(bid, [gemini_reply([{"text": plan_json()}])])
-        pid = int(r.request.path.split("/")[-1])
-        self.c.post(f"/plans/{pid}/posts/2", data={"caption": "My own caption", "posted": "on"})
+        return int(r.request.path.split("/")[-1])
+
+    def save(self, pid, idx, caption="My caption", **extra):
+        data = {"caption": caption, "action": "save", "view": "full"}
+        data.update(extra)
+        return self.c.post(f"/plans/{pid}/posts/{idx}", data=data, headers={"X-Requested-With": "fetch"})
+
+    def test_save_returns_saved_state_for_button(self):
+        pid = self.make_plan()
+        r = self.save(pid, 2, "My own caption")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.get_json(), {"ok": True, "message": "Day 3 saved.", "saved": True,
+                                        "posted": False, "saved_count": 1})
         page = self.c.get(f"/plans/{pid}").get_data(as_text=True)
         self.assertIn("My own caption", page)
-        self.assertIn("card post done", page)
-        self.assertIn("1/7", self.c.get("/plans").get_data(as_text=True))
-        r = self.c.post(f"/plans/{pid}/posts/2", data={"caption": "  "}, follow_redirects=True)
-        self.assertIn("caption can&#39;t be empty", r.get_data(as_text=True))
+        self.assertIn("✓ Saved", page)                       # button shows Saved after reload too
+        self.assertEqual(page.count("save-btn saved"), 1)           # exactly one button in Saved state
+        self.assertEqual(page.count('class="card post'), 7)  # full plan still shows all 7
+
+    def test_saved_plans_show_only_saved_posts(self):
+        pid = self.make_plan()
+        empty = self.c.get("/saved").get_data(as_text=True)
+        self.assertIn("No saved posts yet", empty)          # generated but nothing saved yet
+        self.save(pid, 1, "Keep me 1")
+        self.save(pid, 4, "Keep me 4")
+        lst = self.c.get("/saved").get_data(as_text=True)
+        self.assertIn("Week of 2026-12-19 → 2026-12-25", lst)
+        self.assertIn("2 saved posts", lst)
+        view = self.c.get(f"/saved/{pid}").get_data(as_text=True)
+        self.assertEqual(view.count('class="card post'), 2)
+        self.assertIn("Keep me 1", view)
+        self.assertIn("Keep me 4", view)
+        self.assertNotIn("Caption 0", view)
+        self.assertIn('name="posted"', view)                # Posted box only on the saved view
+        self.assertNotIn('name="posted"', self.c.get(f"/plans/{pid}").get_data(as_text=True))
+        self.assertIn("2/7 saved", self.c.get("/dashboard").get_data(as_text=True))
+
+    def test_mark_posted_and_remove(self):
+        pid = self.make_plan()
+        self.save(pid, 1)
+        r = self.save(pid, 1, "Edited", view="saved", posted="on")
+        self.assertTrue(r.get_json()["posted"])
+        self.assertIn("1 posted", self.c.get("/saved").get_data(as_text=True))
+        r = self.c.post(f"/plans/{pid}/posts/1", data={"action": "unsave", "view": "saved"},
+                        headers={"X-Requested-With": "fetch"})
+        self.assertEqual(r.get_json()["saved"], False)
+        self.assertEqual(r.get_json()["saved_count"], 0)
+        self.assertIn("No saved posts yet", self.c.get("/saved").get_data(as_text=True))
+        self.assertIn("Edited", self.c.get(f"/plans/{pid}").get_data(as_text=True))  # still in history
+
+    def test_save_errors_and_no_js_fallback(self):
+        pid = self.make_plan()
+        r = self.save(pid, 2, "   ")
+        self.assertEqual(r.status_code, 400)
+        self.assertEqual(r.get_json()["message"], "Caption can't be empty.")
+        r = self.c.post(f"/plans/{pid}/posts/2", data={"caption": "No JS", "action": "save"})
+        self.assertEqual(r.status_code, 302)                 # plain form post still works
+        self.assertEqual(self.c.post(f"/plans/{pid}/posts/9", data={"caption": "x"}).status_code, 404)
 
 
 class TestAccount(Base):
